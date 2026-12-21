@@ -8,20 +8,38 @@ const panel2 = Color(0xFF1A222C);
 const green = Color(0xFF43D6A0);
 const muted = Color(0xFF8995A3);
 
+class Asset {
+  const Asset(this.symbol, this.name, this.pair, this.price, this.icon);
+  final String symbol, name, pair, icon;
+  final double price;
+}
+const assets = [
+  Asset('BTC', 'Bitcoin', 'BTC / EUR', 62000, '₿'),
+  Asset('ETH', 'Ethereum', 'ETH / EUR', 2100, 'Ξ'),
+  Asset('SOL', 'Solana', 'SOL / EUR', 125, '◎'),
+  Asset('AAPL', 'Apple', 'AAPL / USD', 190, 'A'),
+  Asset('VWCE', 'Vanguard FTSE All-World', 'VWCE / EUR', 128, 'V'),
+  Asset('GOLD', 'Gold ETC (Demo)', 'GOLD / EUR', 75, 'Au'),
+  Asset('EURUSD', 'Euro / US-Dollar', 'EUR / USD', 1.08, '€'),
+];
+
+class Trade {
+  Trade(this.asset, this.buy, this.quantity, this.price, this.fee, this.time);
+  final Asset asset;
+  final bool buy;
+  final double quantity, price, fee;
+  final DateTime time;
+  double get total => quantity * price;
+}
+
 class HencroApp extends StatelessWidget {
   const HencroApp({super.key});
-
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'HENCRO',
-    debugShowCheckedModeBanner: false,
-    theme: ThemeData(
-      brightness: Brightness.dark,
-      scaffoldBackgroundColor: bg,
+    title: 'HENCRO', debugShowCheckedModeBanner: false,
+    theme: ThemeData(brightness: Brightness.dark, scaffoldBackgroundColor: bg,
       colorScheme: const ColorScheme.dark(primary: green, surface: panel, secondary: Color(0xFF79A9FF)),
-      useMaterial3: true,
-      fontFamily: 'Roboto',
-    ),
+      useMaterial3: true, fontFamily: 'Roboto'),
     home: const DashboardScreen(),
   );
 }
@@ -33,152 +51,230 @@ class DashboardScreen extends StatefulWidget {
 }
 
 class _DashboardScreenState extends State<DashboardScreen> {
-  bool automatic = false;
-  bool botEnabled = false;
+  double cash = 10000;
+  final Map<String, double> holdings = {};
+  final List<Trade> trades = [];
   int tab = 0;
+  bool automatic = false;
+
+  double get invested => holdings.entries.fold(0, (s, e) => s + e.value * assets.firstWhere((a) => a.symbol == e.key).price);
+  double get totalValue => cash + invested;
+  double get fees => trades.fold(0, (s, t) => s + t.fee);
+  String money(double v) => v.toStringAsFixed(2).replaceAll('.', ',') + ' €';
+  String amount(double v) => v.toStringAsFixed(6).replaceAll('.', ',');
+  void notify(String s) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s)));
+
+  Future<void> order(Asset asset, bool buy) async {
+    final controller = TextEditingController(text: buy ? '250' : '');
+    final held = holdings[asset.symbol] ?? 0;
+    final value = await showDialog<double>(context: context, builder: (context) => AlertDialog(
+      backgroundColor: panel, title: Text((buy ? 'Kaufen: ' : 'Verkaufen: ') + asset.name),
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('Simulierter Kurs: ' + money(asset.price), style: const TextStyle(color: muted)),
+        if (!buy) Text('Bestand: ' + amount(held) + ' ' + asset.symbol, style: const TextStyle(color: muted)),
+        const SizedBox(height: 14),
+        TextField(controller: controller, keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: InputDecoration(labelText: buy ? 'Betrag in Euro' : 'Menge ' + asset.symbol,
+            helperText: 'Gebühr: 0,1 %', border: const OutlineInputBorder())),
+      ]),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Abbrechen')),
+        FilledButton(onPressed: () {
+          final parsed = double.tryParse(controller.text.replaceAll(',', '.'));
+          if (parsed != null && parsed > 0) Navigator.pop(context, parsed);
+        }, child: Text(buy ? 'Kaufen' : 'Verkaufen')),
+      ],
+    ));
+    controller.dispose();
+    if (value == null || !mounted) return;
+    const rate = 0.001;
+    if (buy) {
+      final cost = value * (1 + rate);
+      if (cost > cash) { notify('Nicht genügend virtuelles Guthaben.'); return; }
+      final qty = value / asset.price;
+      setState(() {
+        cash -= cost;
+        holdings[asset.symbol] = held + qty;
+        trades.insert(0, Trade(asset, true, qty, asset.price, value * rate, DateTime.now()));
+      });
+      notify(asset.symbol + ' im Paper-Trading gekauft.');
+    } else {
+      if (value > held + 1e-10) { notify('Du hast nicht genügend ' + asset.symbol + '.'); return; }
+      final gross = value * asset.price;
+      final fee = gross * rate;
+      setState(() {
+        cash += gross - fee;
+        final left = held - value;
+        if (left < 1e-10) { holdings.remove(asset.symbol); } else { holdings[asset.symbol] = left; }
+        trades.insert(0, Trade(asset, false, value, asset.price, fee, DateTime.now()));
+      });
+      notify(asset.symbol + ' im Paper-Trading verkauft.');
+    }
+  }
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    body: SafeArea(
-      child: IndexedStack(index: tab, children: [_dashboard(), _simplePage('Märkte', 'Die Kraken-Marktdatenanbindung folgt als nächster Entwicklungsschritt.', Icons.show_chart_rounded), _simplePage('Aktivität', 'Hier erscheinen später simulierte und bestätigte Trades inklusive Gebühren.', Icons.receipt_long_rounded), _simplePage('Einstellungen', 'Risikogrenzen, Benachrichtigungen und Sicherheitsfunktionen werden hier verwaltet.', Icons.tune_rounded)]),
-    ),
-    bottomNavigationBar: NavigationBar(
-      backgroundColor: panel,
-      indicatorColor: green.withValues(alpha: .13),
-      selectedIndex: tab,
-      onDestinationSelected: (value) => setState(() => tab = value),
+    body: SafeArea(child: IndexedStack(index: tab, children: [_dashboard(), _markets(), _activity(), _settings()])),
+    bottomNavigationBar: NavigationBar(backgroundColor: panel, indicatorColor: green.withValues(alpha: .13),
+      selectedIndex: tab, onDestinationSelected: (v) => setState(() => tab = v),
       destinations: const [
         NavigationDestination(icon: Icon(Icons.grid_view_rounded), label: 'Übersicht'),
         NavigationDestination(icon: Icon(Icons.show_chart_rounded), label: 'Märkte'),
         NavigationDestination(icon: Icon(Icons.receipt_long_rounded), label: 'Aktivität'),
         NavigationDestination(icon: Icon(Icons.tune_rounded), label: 'Einstellungen'),
-      ],
-    ),
+      ]),
   );
 
-  Widget _dashboard() => ListView(
-    padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
-    children: [
-      Row(children: [
-        Container(width: 42, height: 42, decoration: BoxDecoration(color: green.withValues(alpha: .13), borderRadius: BorderRadius.circular(13)), child: const Icon(Icons.bolt_rounded, color: green, size: 25)),
-        const SizedBox(width: 11),
-        const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('HENCRO', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, letterSpacing: 2)),
-          Text('TRADING TERMINAL', style: TextStyle(fontSize: 9, color: muted, letterSpacing: 1.7)),
-        ]),
-        const Spacer(),
-        _pill('PAPER', green),
-      ]),
-      const SizedBox(height: 27),
-      const Text('PORTFOLIO-WERT', style: TextStyle(color: muted, fontSize: 11, letterSpacing: 1.4, fontWeight: FontWeight.w600)),
-      const SizedBox(height: 7),
-      const Text('10.000,00 €', style: TextStyle(fontSize: 34, fontWeight: FontWeight.w700, letterSpacing: -.8)),
-      const SizedBox(height: 5),
-      const Row(children: [
-        Icon(Icons.shield_outlined, size: 14, color: green),
-        SizedBox(width: 6),
-        Expanded(child: Text(
-          'Virtuelles Guthaben · Noch keine Trades',
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(color: muted, fontSize: 12),
-        )),
-      ]),
-      const SizedBox(height: 22),
-      Container(
-        height: 128,
-        padding: const EdgeInsets.all(15),
-        decoration: BoxDecoration(gradient: const LinearGradient(colors: [Color(0xFF172A29), Color(0xFF111923)], begin: Alignment.topLeft, end: Alignment.bottomRight), borderRadius: BorderRadius.circular(18), border: Border.all(color: green.withValues(alpha: .18))),
-        child: CustomPaint(painter: _SparklinePainter(), child: const Align(alignment: Alignment.topLeft, child: Text('PAPER PERFORMANCE', style: TextStyle(color: Color(0xFFB4C7C4), fontSize: 10, letterSpacing: 1.1)))),
-      ),
-      const SizedBox(height: 17),
-      Row(children: [_metric('Guthaben', '10.000,00 €', Icons.account_balance_wallet_outlined), const SizedBox(width: 11), _metric('Offene Positionen', '0,00 €', Icons.pie_chart_outline_rounded)]),
-      const SizedBox(height: 22),
-      _section('BOT-STEUERUNG', 'Modus wählen'),
-      const SizedBox(height: 10),
-      Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(18), border: Border.all(color: Colors.white.withValues(alpha: .05))),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [const Icon(Icons.smart_toy_outlined, color: green), const SizedBox(width: 9), const Expanded(child: Text('Handelsmodus', style: TextStyle(fontWeight: FontWeight.w600))), Switch(value: automatic, onChanged: (v) => setState(() { automatic = v; botEnabled = false; }))]),
-          Text(automatic ? 'Automatic · Signale werden nach Risikoprüfung simuliert ausgeführt.' : 'Assisted · Jeder Trade benötigt deine Bestätigung.', style: const TextStyle(color: muted, fontSize: 12, height: 1.4)),
-          const SizedBox(height: 12),
-          SegmentedButton<bool>(showSelectedIcon: false, segments: const [ButtonSegment(value: false, label: Text('Assisted'), icon: Icon(Icons.pan_tool_alt_outlined, size: 16)), ButtonSegment(value: true, label: Text('Automatic'), icon: Icon(Icons.bolt_rounded, size: 16))], selected: {automatic}, onSelectionChanged: (v) => setState(() { automatic = v.first; botEnabled = false; })),
-          const SizedBox(height: 12),
-          SizedBox(width: double.infinity, child: FilledButton.icon(onPressed: () => setState(() => botEnabled = !botEnabled), icon: Icon(botEnabled ? Icons.pause_rounded : Icons.play_arrow_rounded), label: Text(botEnabled ? 'Bot pausieren' : 'Paper-Bot starten'), style: FilledButton.styleFrom(backgroundColor: botEnabled ? panel2 : green, foregroundColor: botEnabled ? Colors.white : const Color(0xFF06110D), padding: const EdgeInsets.symmetric(vertical: 13)))),
-          const SizedBox(height: 7),
-          Text(botEnabled ? 'Demo-Status: Bot-Schalter aktiviert. Noch keine Markt- oder Orderverbindung.' : 'Der Bot bleibt standardmäßig pausiert.', style: const TextStyle(color: muted, fontSize: 10)),
-        ]),
-      ),
-      const SizedBox(height: 22),
-      _section('MARKTÜBERSICHT', 'Demo-Kurse'),
-      const SizedBox(height: 10),
-      _asset('₿', 'Bitcoin', 'BTC / EUR'),
-      _asset('Ξ', 'Ethereum', 'ETH / EUR'),
-      _asset('◎', 'Solana', 'SOL / EUR'),
-      const SizedBox(height: 16),
-      const Text('Demo-Oberfläche · Keine Live-Kurse · Keine echten Orders', textAlign: TextAlign.center, style: TextStyle(color: muted, fontSize: 10)),
-    ],
-  );
+  Widget header() => Row(children: [
+    Container(width: 42, height: 42, decoration: BoxDecoration(color: green.withValues(alpha: .13), borderRadius: BorderRadius.circular(13)), child: const Icon(Icons.bolt_rounded, color: green)),
+    const SizedBox(width: 11),
+    const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('HENCRO', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, letterSpacing: 2)),
+      Text('TRADING TERMINAL', style: TextStyle(fontSize: 9, color: muted, letterSpacing: 1.7)),
+    ]),
+    const Spacer(), pill('PAPER', green),
+  ]);
 
-  Widget _simplePage(String title, String subtitle, IconData icon) => Padding(
-    padding: const EdgeInsets.all(22),
-    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      const SizedBox(height: 12),
-      const Text('HENCRO', style: TextStyle(color: green, letterSpacing: 2, fontWeight: FontWeight.w800)),
-      const SizedBox(height: 30),
-      Icon(icon, size: 34, color: green),
-      const SizedBox(height: 12),
-      Text(title, style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold)),
+  Widget dashboard() => ListView(padding: const EdgeInsets.fromLTRB(20, 14, 20, 28), children: [
+    header(), const SizedBox(height: 27),
+    const Text('PORTFOLIO-WERT', style: TextStyle(color: muted, fontSize: 11, letterSpacing: 1.4)),
+    const SizedBox(height: 7),
+    Text(money(totalValue), style: const TextStyle(fontSize: 34, fontWeight: FontWeight.w700)),
+    Text('Virtuelles Guthaben · ' + trades.length.toString() + ' ausgeführte Trades', style: const TextStyle(color: muted, fontSize: 12)),
+    const SizedBox(height: 18),
+    Row(children: [metric('Cash', money(cash), Icons.account_balance_wallet_outlined), const SizedBox(width: 10), metric('Investiert', money(invested), Icons.pie_chart_outline)]),
+    const SizedBox(height: 22), section('PAPER-PORTFOLIO', 'Demo-Bewertung'),
+    const SizedBox(height: 10),
+    if (holdings.isEmpty) empty('Noch keine Positionen', 'Gehe zu Märkte und führe deinen ersten Testkauf aus.', Icons.wallet_outlined)
+    else ...holdings.entries.map((e) => holding(assets.firstWhere((a) => a.symbol == e.key), e.value)),
+    const SizedBox(height: 22), section('SCHNELLSTART', 'Virtuelle Orders'),
+    const SizedBox(height: 10), ...assets.take(3).map((a) => assetTile(a, true)),
+    TextButton.icon(onPressed: () => setState(() => tab = 1), icon: const Icon(Icons.arrow_forward), label: const Text('Alle Märkte ansehen')),
+    const Text('Feste Beispieldaten · Keine Live-Kurse oder echten Orders', textAlign: TextAlign.center, style: TextStyle(color: muted, fontSize: 10)),
+  ]);
+
+  Widget markets() => ListView(padding: const EdgeInsets.fromLTRB(20, 14, 20, 28), children: [
+    header(), const SizedBox(height: 25),
+    const Text('Märkte', style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold)),
+    const Text('Wähle einen Markt und teste Kauf oder Verkauf.', style: TextStyle(color: muted)),
+    const SizedBox(height: 15), pill('SIMULIERTE KURSE · NICHT LIVE', Colors.orange),
+    const SizedBox(height: 14), ...assets.map((a) => assetTile(a, true)),
+  ]);
+
+  Widget activity() => ListView(padding: const EdgeInsets.fromLTRB(20, 14, 20, 28), children: [
+    header(), const SizedBox(height: 25),
+    const Text('Aktivität', style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold)),
+    Text(trades.length.toString() + ' Paper-Orders · Gebühren: ' + money(fees), style: const TextStyle(color: muted)),
+    const SizedBox(height: 16),
+    if (trades.isEmpty) empty('Noch keine Aktivität', 'Deine Testkäufe und Verkäufe erscheinen hier.', Icons.receipt_long_rounded)
+    else ...trades.map((t) => Container(
+      margin: const EdgeInsets.only(bottom: 9), padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(14)),
+      child: Row(children: [
+        Icon(t.buy ? Icons.south_west : Icons.north_east, color: t.buy ? green : Colors.orange),
+        const SizedBox(width: 10),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text((t.buy ? 'Kauf · ' : 'Verkauf · ') + t.asset.symbol, style: const TextStyle(fontWeight: FontWeight.w700)),
+          Text(amount(t.quantity) + ' Stück · ' + t.time.day.toString().padLeft(2, '0') + '.' + t.time.month.toString().padLeft(2, '0') + '.' + t.time.year.toString(), style: const TextStyle(color: muted, fontSize: 10)),
+        ])),
+        Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          Text(money(t.total), style: const TextStyle(fontWeight: FontWeight.w700)),
+          Text('Gebühr ' + money(t.fee), style: const TextStyle(color: muted, fontSize: 10)),
+        ]),
+      ]),
+    )),
+  ]);
+
+  Widget settings() => ListView(padding: const EdgeInsets.fromLTRB(20, 14, 20, 28), children: [
+    header(), const SizedBox(height: 25),
+    const Text('Einstellungen', style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold)),
+    const SizedBox(height: 16),
+    Container(padding: const EdgeInsets.all(15), decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(16)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const Text('Handelsmodus', style: TextStyle(fontWeight: FontWeight.w700)), const SizedBox(height: 8),
+      SegmentedButton<bool>(showSelectedIcon: false, segments: const [ButtonSegment(value: false, label: Text('Assisted')), ButtonSegment(value: true, label: Text('Automatic'))],
+        selected: {automatic}, onSelectionChanged: (v) => setState(() => automatic = v.first)),
       const SizedBox(height: 8),
-      Text(subtitle, style: const TextStyle(color: muted, height: 1.5)),
-      const SizedBox(height: 22),
-      _pill('PAPER TRADING', green),
-    ]),
-  );
+      Text(automatic ? 'Automatic ist derzeit nur eine Demo-Auswahl. Es werden keine automatischen Orders erzeugt.' : 'Assisted: Testorders werden nur nach deinem manuellen Klick ausgeführt.', style: const TextStyle(color: muted, fontSize: 12)),
+    ])),
+    const SizedBox(height: 12),
+    Container(padding: const EdgeInsets.all(15), decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(16)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const Text('Paper-Konto', style: TextStyle(fontWeight: FontWeight.w700)),
+      const SizedBox(height: 7),
+      const Text('Startkapital: 10.000,00 €\nGebühr pro Order: 0,1 %\nKurse: feste Beispieldaten', style: TextStyle(color: muted, height: 1.6)),
+      const SizedBox(height: 10),
+      OutlinedButton.icon(onPressed: resetAccount, icon: const Icon(Icons.restart_alt), label: const Text('Paper-Konto zurücksetzen')),
+    ])),
+    const SizedBox(height: 18),
+    const Text('Sicherheit: ausschließlich lokale Simulation. Keine Broker-Verbindung und keine echten Orders.', style: TextStyle(color: muted, fontSize: 11, height: 1.5)),
+  ]);
 
-  Widget _metric(String label, String value, IconData icon) => Expanded(child: Container(
-    padding: const EdgeInsets.all(13),
-    decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(15)),
-    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Icon(icon, color: green, size: 18), const SizedBox(height: 12),
-      Text(value, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
-      const SizedBox(height: 3), Text(label, style: const TextStyle(color: muted, fontSize: 10)),
-    ]),
-  ));
+  Future<void> resetAccount() async {
+    final yes = await showDialog<bool>(context: context, builder: (c) => AlertDialog(
+      backgroundColor: panel, title: const Text('Paper-Konto zurücksetzen?'),
+      content: const Text('Positionen und Aktivitäten werden gelöscht. Guthaben wird auf 10.000 € gesetzt.'),
+      actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Abbrechen')), FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Zurücksetzen'))],
+    ));
+    if (yes == true) setState(() { cash = 10000; holdings.clear(); trades.clear(); });
+  }
 
-  Widget _section(String title, String trailing) => Row(children: [Text(title, style: const TextStyle(fontSize: 11, color: muted, letterSpacing: 1.2, fontWeight: FontWeight.w700)), const Spacer(), Text(trailing, style: const TextStyle(fontSize: 10, color: green))]);
+  Widget assetTile(Asset a, bool actions) {
+    final held = holdings[a.symbol] ?? 0;
+    return Container(margin: const EdgeInsets.only(bottom: 9), padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(14)),
+      child: Column(children: [
+        Row(children: [
+          CircleAvatar(radius: 18, backgroundColor: panel2, child: Text(a.icon, style: const TextStyle(color: green, fontWeight: FontWeight.bold))),
+          const SizedBox(width: 10),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(a.name, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+            Text(a.pair, style: const TextStyle(color: muted, fontSize: 10)),
+          ])),
+          Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            Text(money(a.price), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+            Text(held > 0 ? 'Bestand: ' + amount(held) : 'Demo-Kurs', style: const TextStyle(color: muted, fontSize: 9)),
+          ]),
+        ]),
+        if (actions) ...[
+          const SizedBox(height: 9),
+          Row(children: [
+            Expanded(child: OutlinedButton(onPressed: () => order(a, true), child: const Text('Kaufen'))),
+            const SizedBox(width: 8),
+            Expanded(child: OutlinedButton(onPressed: held > 0 ? () => order(a, false) : null, child: const Text('Verkaufen'))),
+          ]),
+        ],
+      ]),
+    );
+  }
 
-  Widget _asset(String symbol, String name, String pair) => Container(
-    margin: const EdgeInsets.only(bottom: 8),
-    padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 12),
+  Widget holding(Asset a, double q) => Container(margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.all(13),
     decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(13)),
     child: Row(children: [
-      CircleAvatar(radius: 17, backgroundColor: panel2, child: Text(symbol, style: const TextStyle(color: green, fontWeight: FontWeight.bold))),
-      const SizedBox(width: 10),
-      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(name, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)), Text(pair, style: const TextStyle(color: muted, fontSize: 10))])),
-      const Column(crossAxisAlignment: CrossAxisAlignment.end, children: [Text('—', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12)), Text('Wird verbunden', style: TextStyle(color: muted, fontSize: 9))]),
-    ]),
-  );
+      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(a.name, style: const TextStyle(fontWeight: FontWeight.w700)),
+        Text(amount(q) + ' ' + a.symbol, style: const TextStyle(color: muted, fontSize: 11)),
+      ])),
+      Text(money(q * a.price), style: const TextStyle(fontWeight: FontWeight.w700)),
+    ]));
 
-  Widget _pill(String text, Color color) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+  Widget empty(String title, String subtitle, IconData icon) => Container(padding: const EdgeInsets.all(22),
+    decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(15)),
+    child: Column(children: [Icon(icon, color: muted, size: 28), const SizedBox(height: 9),
+      Text(title, style: const TextStyle(fontWeight: FontWeight.w700)), const SizedBox(height: 4),
+      Text(subtitle, textAlign: TextAlign.center, style: const TextStyle(color: muted, fontSize: 11))]));
+
+  Widget metric(String label, String value, IconData icon) => Expanded(child: Container(padding: const EdgeInsets.all(13),
+    decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(15)),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Icon(icon, color: green, size: 18), const SizedBox(height: 10),
+      FittedBox(child: Text(value, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700))),
+      const SizedBox(height: 3), Text(label, style: const TextStyle(color: muted, fontSize: 10)),
+    ])));
+
+  Widget section(String title, String trailing) => Row(children: [
+    Text(title, style: const TextStyle(fontSize: 11, color: muted, letterSpacing: 1.2, fontWeight: FontWeight.w700)),
+    const Spacer(), Text(trailing, style: const TextStyle(fontSize: 10, color: green)),
+  ]);
+  Widget pill(String text, Color color) => Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
     decoration: BoxDecoration(color: color.withValues(alpha: .12), borderRadius: BorderRadius.circular(30), border: Border.all(color: color.withValues(alpha: .25))),
-    child: Text(text, style: TextStyle(color: color, fontSize: 9, fontWeight: FontWeight.w800, letterSpacing: 1)),
-  );
-}
-
-class _SparklinePainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final path = Path()
-      ..moveTo(0, size.height * .76)
-      ..cubicTo(size.width * .15, size.height * .70, size.width * .19, size.height * .38, size.width * .34, size.height * .51)
-      ..cubicTo(size.width * .48, size.height * .65, size.width * .54, size.height * .26, size.width * .68, size.height * .39)
-      ..cubicTo(size.width * .80, size.height * .48, size.width * .87, size.height * .18, size.width, size.height * .23);
-    final paint = Paint()..color = green..style = PaintingStyle.stroke..strokeWidth = 2.2..strokeCap = StrokeCap.round;
-    canvas.drawPath(path, paint);
-  }
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+    child: Text(text, style: TextStyle(color: color, fontSize: 9, fontWeight: FontWeight.w800, letterSpacing: .7)));
 }
