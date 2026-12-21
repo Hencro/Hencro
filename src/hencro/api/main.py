@@ -1,5 +1,6 @@
 from fastapi import FastAPI, HTTPException
 
+from hencro.domain.instruments import AssetClass, INSTRUMENT_CATALOG, Instrument
 from hencro.domain.models import (
     Environment,
     ModeSettings,
@@ -12,7 +13,7 @@ from hencro.services.paper_broker import simulate_order
 from hencro.services.portfolio import PaperPortfolio
 from hencro.services.risk import evaluate_order
 
-app = FastAPI(title="HENCRO Trading API", version="0.2.0")
+app = FastAPI(title="HENCRO Trading API", version="0.3.0")
 
 # Demo-only in-memory state. This is intentionally not production persistence.
 settings = ModeSettings()
@@ -37,6 +38,14 @@ def set_mode(mode: TradingMode) -> ModeSettings:
         raise HTTPException(403, "Live mode changes require the protected live-trading workflow.")
     settings.mode = mode
     return settings
+
+
+@app.get("/api/v1/instruments", response_model=list[Instrument])
+def list_instruments(asset_class: AssetClass | None = None) -> list[Instrument]:
+    """Return the reference catalog; entries do not imply live broker availability."""
+    if asset_class is None:
+        return list(INSTRUMENT_CATALOG)
+    return [item for item in INSTRUMENT_CATALOG if item.asset_class is asset_class]
 
 
 @app.get("/api/v1/portfolio")
