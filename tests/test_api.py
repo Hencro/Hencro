@@ -1,16 +1,16 @@
-from fastapi.testclient import TestClient
-
 from hencro.api.main import app
 from hencro.domain.models import TradingMode
+from hencro.services.portfolio import PaperPortfolio
+from fastapi.testclient import TestClient
 
 client = TestClient(app)
 
 
 def setup_function():
-    # Reset module-level demo state between tests.
     from hencro.api import main
     main.settings.mode = TradingMode.ASSISTED
     main.approvals.clear()
+    main.portfolio = PaperPortfolio()
 
 
 def test_health():
@@ -19,7 +19,7 @@ def test_health():
     assert response.json()["status"] == "ok"
 
 
-def test_assisted_order_requires_approval():
+def test_assisted_order_requires_approval_and_updates_portfolio_after_approval():
     response = client.post("/api/v1/orders/propose", json={
         "symbol": "BTC/EUR",
         "side": "buy",
@@ -28,10 +28,19 @@ def test_assisted_order_requires_approval():
     })
     assert response.status_code == 200
     assert response.json()["status"] == "awaiting_approval"
-    assert "approval_id" in response.json()
+    assert client.get("/api/v1/portfolio").json()["cash_eur"] == 10000.0
+
+    approval = client.post(
+        f"/api/v1/orders/approve/{response.json()['approval_id']}"
+    )
+    assert approval.status_code == 200
+    assert approval.json()["status"] == "simulated"
+    portfolio = client.get("/api/v1/portfolio").json()
+    assert portfolio["cash_eur"] == 9939.84
+    assert portfolio["holdings"][0]["quantity"] == 0.001
 
 
-def test_automatic_mode_simulates_order():
+def test_automatic_mode_simulates_order_and_updates_portfolio():
     client.put("/api/v1/settings/mode", params={"mode": "automatic"})
     response = client.post("/api/v1/orders/propose", json={
         "symbol": "BTC/EUR",
@@ -42,6 +51,10 @@ def test_automatic_mode_simulates_order():
     assert response.status_code == 200
     assert response.json()["status"] == "simulated"
     assert response.json()["environment"] == "paper"
+    portfolio = client.get("/api/v1/portfolio").json()
+    assert portfolio["starting_cash_eur"] == 10000.0
+    assert portfolio["cash_eur"] == 9939.84
+    assert portfolio["fees_paid_eur"] == 0.16
 
 
 def test_risk_limit_rejects_large_order():
@@ -52,3 +65,17 @@ def test_risk_limit_rejects_large_order():
         "reference_price": 60000
     })
     assert response.status_code == 422
+
+
+def test_portfolio_rejects_sell_without_position():
+    response = client.post("/api/v1/orders/propose", json={
+        "symbol": "BTC/EUR",
+        "side": "sell",
+        "quantity": 0.001,
+        "reference_price": 60000
+    })
+    assert response.status_code == 200
+    approval = client.post(
+        f"/api/v1/orders/approve/{response.json()['approval_id']}"
+    )
+    assert approval.status_code == 422
