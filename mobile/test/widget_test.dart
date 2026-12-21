@@ -4,7 +4,7 @@ import 'package:hencro_mobile/main.dart';
 
 void main() {
   testWidgets('dashboard renders HENCRO paper trading overview', (tester) async {
-    await tester.view.physicalSize = const Size(430, 1100);
+    tester.view.physicalSize = const Size(430, 1100);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -17,7 +17,7 @@ void main() {
   });
 
   testWidgets('markets tab shows demo instruments and buy actions', (tester) async {
-    await tester.view.physicalSize = const Size(430, 1100);
+    tester.view.physicalSize = const Size(430, 1100);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -31,7 +31,7 @@ void main() {
   });
 
   testWidgets('settings show paper mode and backend connection state', (tester) async {
-    await tester.view.physicalSize = const Size(430, 1100);
+    tester.view.physicalSize = const Size(430, 1100);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
