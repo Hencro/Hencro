@@ -19,6 +19,7 @@ from hencro.services.backtesting import SmaCrossStrategy, run_backtest
 from hencro.services.candle_store import CandleStore
 from hencro.services.paper_broker import simulate_order
 from hencro.services.paper_bot import evaluate_latest_candle
+from hencro.services.kraken_market_data import KrakenMarketDataError, fetch_kraken_ohlc
 from hencro.services.portfolio import PaperPortfolio
 from hencro.services.risk import evaluate_order
 
@@ -83,7 +84,7 @@ def get_portfolio() -> dict:
     return portfolio.snapshot()
 
 
-@app.get("/api/v1/bot/status")
+@app.post("/api/v1/market-data/kraken/sync")\ndef sync_kraken_market_data(interval: str = "1h", limit: int = 500) -> dict:\n    """Import completed BTC/EUR candles from Kraken public market data."""\n    if interval not in {"1m", "5m", "15m", "1h", "4h", "1d", "1w"}:\n        raise HTTPException(422, "Unsupported candle interval.")\n    if limit < 1 or limit > 720:\n        raise HTTPException(422, "limit must be between 1 and 720.")\n    try:\n        candles = fetch_kraken_ohlc(interval=interval)\n    except (KrakenMarketDataError, ValueError) as exc:\n        raise HTTPException(502, str(exc)) from exc\n    selected = candles[-limit:]\n    for candle in selected:\n        candle_store.save(candle)\n    return {\n        "provider": "kraken",\n        "instrument_id": "crypto:btc-eur",\n        "symbol": "BTC/EUR",\n        "interval": interval,\n        "fetched": len(candles),\n        "stored": len(selected),\n        "latest_completed_candle": selected[-1].model_dump(mode="json") if selected else None,\n        "note": "Public market data; only completed candles are stored. No orders are placed.",\n    }\n\n\n@app.get("/api/v1/bot/status")
 def get_bot_status() -> BotRuntimeState:
     return bot_state
 
