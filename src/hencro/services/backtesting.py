@@ -84,7 +84,7 @@ def run_backtest(
     quantity = D("0")
     entry_cost = D("0")
     trades: list[BacktestTrade] = []
-    equity_curve: list[tuple] = []
+    equity_curve: list[tuple] = [(ordered[0].closed_at, initial_cash)]
     closed_trade_results: list[Decimal] = []
     peak_equity = initial_cash
     max_drawdown = D("0")
@@ -129,15 +129,15 @@ def run_backtest(
             quantity = D("0")
             entry_cost = D("0")
 
-        marked_equity = cash + quantity * candle.close
-        equity_curve.append((candle.closed_at, marked_equity))
+        marked_equity = cash + quantity * next_candle.close
+        equity_curve.append((next_candle.closed_at, marked_equity))
         peak_equity = max(peak_equity, marked_equity)
         drawdown = (peak_equity - marked_equity) / peak_equity * D("100")
         max_drawdown = max(max_drawdown, drawdown)
 
     last = ordered[-1]
     final_equity = cash + quantity * last.close
-    equity_curve.append((last.closed_at, final_equity))
+    equity_curve[-1] = (last.closed_at, final_equity)
     peak_equity = max(peak_equity, final_equity)
     if peak_equity > 0:
         max_drawdown = max(
