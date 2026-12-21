@@ -19,6 +19,22 @@ def test_health():
     assert response.json()["status"] == "ok"
 
 
+def test_instrument_catalog_lists_all_target_asset_classes():
+    response = client.get("/api/v1/instruments")
+    assert response.status_code == 200
+    assert {item["asset_class"] for item in response.json()} == {
+        "crypto", "equity", "etf", "commodity", "fx"
+    }
+    assert all(item["live_enabled"] is False for item in response.json())
+    assert all(item["status"] == "catalog_only" for item in response.json())
+
+
+def test_instrument_catalog_can_filter_by_asset_class():
+    response = client.get("/api/v1/instruments", params={"asset_class": "crypto"})
+    assert response.status_code == 200
+    assert [item["symbol"] for item in response.json()] == ["BTC/EUR"]
+
+
 def test_assisted_order_requires_approval_and_updates_portfolio_after_approval():
     response = client.post("/api/v1/orders/propose", json={
         "symbol": "BTC/EUR",
@@ -79,3 +95,4 @@ def test_portfolio_rejects_sell_without_position():
         f"/api/v1/orders/approve/{response.json()['approval_id']}"
     )
     assert approval.status_code == 422
+}
