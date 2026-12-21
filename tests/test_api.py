@@ -95,4 +95,3 @@ def test_portfolio_rejects_sell_without_position():
         f"/api/v1/orders/approve/{response.json()['approval_id']}"
     )
     assert approval.status_code == 422
-}
