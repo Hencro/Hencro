@@ -39,8 +39,8 @@ def set_mode(mode: TradingMode) -> ModeSettings:
     return settings
 
 
-@app.post("/api/v1/orders/propose")
-def propose_order(proposal: OrderProposal) -> dict:
+@app.post("/api/v1/orders/propose", response_model=None)
+def propose_order(proposal: OrderProposal) -> dict | OrderResult:
     decision = evaluate_order(proposal, risk_limits)
     if not decision.allowed:
         raise HTTPException(422, decision.reason)
