@@ -51,9 +51,7 @@ class HencroApiClient {
 
   Future<Map<String, dynamic>> setAutomaticMode() async {
     final result = await _client.put(
-      _uri('/api/v1/settings/mode'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode('automatic'),
+      _uri('/api/v1/settings/mode', {'mode': 'automatic'}),
     ).timeout(const Duration(seconds: 12));
     if (result.statusCode != 200) {
       throw Exception('Automatic-Modus konnte nicht aktiviert werden (${result.statusCode}).');
