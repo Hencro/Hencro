@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hencro_mobile/main.dart';
 
@@ -13,8 +14,8 @@ void main() {
   });
 
   testWidgets('mode selector can switch to automatic', (tester) async {
-    await tester.view.setPhysicalSize(const Size(430, 1100));
-    await tester.view.setDevicePixelRatio(1);
+    tester.view.physicalSize = const Size(430, 1100);
+    tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
