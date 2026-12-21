@@ -1,4 +1,7 @@
+import asyncio
 import os
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from fastapi import Body, FastAPI, HTTPException
@@ -23,7 +26,23 @@ from hencro.services.kraken_market_data import KrakenMarketDataError, fetch_krak
 from hencro.services.portfolio import PaperPortfolio
 from hencro.services.risk import evaluate_order
 
-app = FastAPI(title="HENCRO Trading API", version="0.4.0")
+BOT_INTERVAL = timedelta(hours=1)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    task = asyncio.create_task(_bot_scheduler_loop())
+    try:
+        yield
+    finally:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+
+app = FastAPI(title="HENCRO Trading API", version="0.5.0", lifespan=lifespan)
 
 # Browser clients (GitHub Pages) need CORS. Restrict production origins via
 # HENCRO_CORS_ORIGINS, a comma-separated list. Local development is allowed.
@@ -140,6 +159,39 @@ def get_bot_status() -> BotRuntimeState:
     return bot_state
 
 
+def _record_bot_activity(event: str, message: str, signal: str | None = None) -> None:
+    bot_state.activity.append({
+        "timestamp": datetime.now(timezone.utc),
+        "event": event,
+        "signal": signal,
+        "message": message,
+    })
+    bot_state.activity = bot_state.activity[-50:]
+
+
+async def _bot_scheduler_loop() -> None:
+    """Run hourly paper evaluations while the hosting process is awake."""
+    while True:
+        await asyncio.sleep(10)
+        if not bot_state.running or bot_state.next_check_at is None:
+            continue
+        if datetime.now(timezone.utc) < bot_state.next_check_at:
+            continue
+        try:
+            await asyncio.to_thread(_scheduled_bot_check)
+        except Exception as exc:
+            now = datetime.now(timezone.utc)
+            bot_state.last_check_at = now
+            bot_state.next_check_at = now + BOT_INTERVAL
+            bot_state.last_message = f"Automatische Prüfung fehlgeschlagen: {exc}"
+            _record_bot_activity("error", bot_state.last_message)
+
+
+def _scheduled_bot_check() -> None:
+    sync_kraken_market_data(interval="1h", limit=500)
+    tick_bot(BotTickRequest())
+
+
 @app.post("/api/v1/bot/start")
 def start_bot() -> BotRuntimeState:
     if settings.environment is not Environment.PAPER:
@@ -147,14 +199,18 @@ def start_bot() -> BotRuntimeState:
     if settings.mode is not TradingMode.AUTOMATIC:
         raise HTTPException(409, "Select automatic mode before starting the paper bot.")
     bot_state.running = True
-    bot_state.last_message = "Paper bot enabled. It evaluates stored completed candles only when /tick is called; no background worker or live trading is active."
+    bot_state.next_check_at = datetime.now(timezone.utc) + BOT_INTERVAL
+    bot_state.last_message = "Paper bot started. The first automatic hourly check is scheduled."
+    _record_bot_activity("started", bot_state.last_message)
     return bot_state
 
 
 @app.post("/api/v1/bot/stop")
 def stop_bot() -> BotRuntimeState:
     bot_state.running = False
+    bot_state.next_check_at = None
     bot_state.last_message = "Paper bot stopped."
+    _record_bot_activity("stopped", bot_state.last_message)
     return bot_state
 
 
@@ -166,6 +222,9 @@ def tick_bot(request: BotTickRequest) -> dict:
         raise HTTPException(403, "The bot is restricted to paper trading.")
     if settings.mode is not TradingMode.AUTOMATIC:
         raise HTTPException(409, "Automatic mode is required for bot ticks.")
+    now = datetime.now(timezone.utc)
+    bot_state.last_check_at = now
+    bot_state.next_check_at = now + BOT_INTERVAL
     try:
         candles = candle_store.get(request.instrument_id, request.interval, limit=max(500, request.slow_period + 2))
         signal = evaluate_latest_candle(candles, fast_period=request.fast_period, slow_period=request.slow_period)
@@ -182,15 +241,18 @@ def tick_bot(request: BotTickRequest) -> dict:
     bot_state.last_signal = signal.signal
     if signal.signal == "hold":
         bot_state.last_message = "Strategy signal: hold. No order was placed."
-        return {"status": "no_trade", "signal": "hold", "bot": bot_state.model_dump(), "order": None}
+        _record_bot_activity("evaluated", bot_state.last_message, "hold")
+        return {"status": "no_trade", "signal": "hold", "bot": bot_state.model_dump(mode="json"), "order": None}
     current_position = portfolio.positions.get(signal.symbol)
     held_quantity = current_position.quantity if current_position else Decimal("0")
     if signal.signal == "buy" and held_quantity > 0:
         bot_state.last_message = "Buy signal ignored because a paper position already exists."
-        return {"status": "position_exists", "signal": "buy", "bot": bot_state.model_dump(), "order": None}
+        _record_bot_activity("evaluated", bot_state.last_message, "buy")
+        return {"status": "position_exists", "signal": "buy", "bot": bot_state.model_dump(mode="json"), "order": None}
     if signal.signal == "sell" and held_quantity <= 0:
         bot_state.last_message = "Sell signal ignored because there is no paper position."
-        return {"status": "no_position", "signal": "sell", "bot": bot_state.model_dump(), "order": None}
+        _record_bot_activity("evaluated", bot_state.last_message, "sell")
+        return {"status": "no_position", "signal": "sell", "bot": bot_state.model_dump(mode="json"), "order": None}
     price = signal.reference_price
     quantity = Decimal(str(request.order_budget_eur)) / price
     if signal.signal == "sell":
@@ -199,7 +261,8 @@ def tick_bot(request: BotTickRequest) -> dict:
     decision = evaluate_order(proposal, risk_limits)
     if not decision.allowed:
         bot_state.last_message = f"Risk gate blocked the order: {decision.reason}"
-        return {"status": "risk_blocked", "signal": signal.signal, "bot": bot_state.model_dump(), "order": None}
+        _record_bot_activity("risk_blocked", bot_state.last_message, signal.signal)
+        return {"status": "risk_blocked", "signal": signal.signal, "bot": bot_state.model_dump(mode="json"), "order": None}
     result = _execute_paper_order(proposal)
     bot_state.simulated_orders += 1
     bot_state.last_message = f"Paper {signal.signal} order simulated for {signal.symbol}."
