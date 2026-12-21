@@ -1,6 +1,7 @@
 from fastapi import FastAPI, HTTPException
 
 from hencro.domain.instruments import AssetClass, INSTRUMENT_CATALOG, Instrument
+from hencro.domain.backtest_request import BacktestRequest
 from hencro.domain.models import (
     Environment,
     ModeSettings,
@@ -9,6 +10,8 @@ from hencro.domain.models import (
     RiskLimits,
     TradingMode,
 )
+from hencro.services.backtesting import SmaCrossStrategy, run_backtest
+from hencro.services.candle_store import CandleStore
 from hencro.services.paper_broker import simulate_order
 from hencro.services.portfolio import PaperPortfolio
 from hencro.services.risk import evaluate_order
@@ -20,6 +23,7 @@ settings = ModeSettings()
 risk_limits = RiskLimits()
 portfolio = PaperPortfolio()
 approvals: dict[str, OrderProposal] = {}
+candle_store = CandleStore()
 
 
 @app.get("/health")
@@ -51,6 +55,35 @@ def list_instruments(asset_class: AssetClass | None = None) -> list[Instrument]:
 @app.get("/api/v1/portfolio")
 def get_portfolio() -> dict:
     return portfolio.snapshot()
+
+
+@app.post("/api/v1/backtests/sma")
+def create_sma_backtest(request: BacktestRequest) -> dict:
+    """Run an offline SMA backtest against candles already stored locally."""
+    candles = candle_store.get(
+        request.instrument_id,
+        request.interval,
+        limit=request.limit,
+    )
+    if len(candles) < request.slow_period + 2:
+        raise HTTPException(
+            422,
+            "Not enough stored candles for this strategy. Import more historical data first.",
+        )
+    strategy = SmaCrossStrategy(
+        fast_period=request.fast_period,
+        slow_period=request.slow_period,
+    )
+    try:
+        result = run_backtest(
+            candles,
+            strategy,
+            initial_cash=request.initial_cash,
+            fee_rate=request.fee_rate,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return result.model_dump(mode="json")
 
 
 def _execute_paper_order(proposal: OrderProposal) -> OrderResult:
