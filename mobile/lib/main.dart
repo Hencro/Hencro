@@ -82,7 +82,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       final rows = (data['candles'] as List<dynamic>? ?? []);
       if (rows.isNotEmpty) {
         final latest = Map<String, dynamic>.from(rows.last as Map);
-        final price = (latest['close'] as num).toDouble();
+        final price = double.parse(latest['close'].toString());
         if (mounted) {
           setState(() {
             liveBtcPrice = price;
