@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'services/api_client.dart';
 
 void main() => runApp(const HencroApp());
 
@@ -188,6 +189,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget settings() => ListView(padding: const EdgeInsets.fromLTRB(20, 14, 20, 28), children: [
     header(), const SizedBox(height: 25),
     const Text('Einstellungen', style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold)),
+    const SizedBox(height: 14),
+    const ApiConnectionCard(),
     const SizedBox(height: 16),
     Container(padding: const EdgeInsets.all(15), decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(16)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       const Text('Handelsmodus', style: TextStyle(fontWeight: FontWeight.w700)), const SizedBox(height: 8),
@@ -277,4 +280,73 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget pill(String text, Color color) => Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
     decoration: BoxDecoration(color: color.withValues(alpha: .12), borderRadius: BorderRadius.circular(30), border: Border.all(color: color.withValues(alpha: .25))),
     child: Text(text, style: TextStyle(color: color, fontSize: 9, fontWeight: FontWeight.w800, letterSpacing: .7)));
+}
+
+
+class ApiConnectionCard extends StatefulWidget {
+  const ApiConnectionCard({super.key});
+  @override
+  State<ApiConnectionCard> createState() => _ApiConnectionCardState();
+}
+
+class _ApiConnectionCardState extends State<ApiConnectionCard> {
+  final HencroApiClient client = HencroApiClient();
+  bool checking = false;
+  bool? connected;
+
+  @override
+  void initState() {
+    super.initState();
+    if (client.isConfigured) _check();
+  }
+
+  Future<void> _check() async {
+    setState(() { checking = true; });
+    final result = await client.checkHealth();
+    if (!mounted) return;
+    setState(() { connected = result; checking = false; });
+  }
+
+  @override
+  void dispose() {
+    client.close();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.all(15),
+    decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(16)),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const Text('Backend-Verbindung', style: TextStyle(fontWeight: FontWeight.w700)),
+      const SizedBox(height: 8),
+      Row(children: [
+        Icon(
+          !client.isConfigured ? Icons.link_off : connected == true ? Icons.cloud_done : Icons.cloud_off,
+          color: !client.isConfigured ? muted : connected == true ? green : Colors.orange,
+          size: 19,
+        ),
+        const SizedBox(width: 8),
+        Expanded(child: Text(
+          !client.isConfigured
+              ? 'Noch nicht konfiguriert'
+              : checking ? 'Verbindung wird geprüft …'
+              : connected == true ? 'Backend erreichbar'
+              : 'Backend nicht erreichbar',
+          style: const TextStyle(fontSize: 12, color: muted),
+        )),
+        IconButton(
+          tooltip: 'Verbindung prüfen',
+          onPressed: checking || !client.isConfigured ? null : _check,
+          icon: const Icon(Icons.refresh),
+        ),
+      ]),
+      Text(
+        client.isConfigured
+            ? 'API-Adresse ist in dieser App-Version hinterlegt.'
+            : 'Die API-Adresse wird nach dem Hosting des Backends gesetzt.',
+        style: const TextStyle(color: muted, fontSize: 10),
+      ),
+    ]),
+  );
 }
