@@ -110,6 +110,24 @@ def sync_kraken_market_data(interval: str = "1h", limit: int = 500) -> dict:
     }
 
 
+
+@app.get("/api/v1/market-data/candles")
+def get_market_candles(
+    instrument_id: str = "crypto:btc-eur",
+    interval: str = "1h",
+    limit: int = 100,
+) -> dict:
+    """Return stored completed candles for the requested instrument and interval."""
+    if limit < 1 or limit > 720:
+        raise HTTPException(422, "limit must be between 1 and 720.")
+    candles = candle_store.get(instrument_id, interval, limit=limit)
+    return {
+        "instrument_id": instrument_id,
+        "interval": interval,
+        "count": len(candles),
+        "candles": [candle.model_dump(mode="json") for candle in candles],
+    }
+
 @app.get("/api/v1/bot/status")
 def get_bot_status() -> BotRuntimeState:
     return bot_state
