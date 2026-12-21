@@ -49,5 +49,58 @@ class HencroApiClient {
     return jsonDecode(result.body) as Map<String, dynamic>;
   }
 
+  Future<Map<String, dynamic>> setAutomaticMode() async {
+    final result = await _client.put(
+      _uri('/api/v1/settings/mode'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode('automatic'),
+    ).timeout(const Duration(seconds: 12));
+    if (result.statusCode != 200) {
+      throw Exception('Automatic-Modus konnte nicht aktiviert werden (${result.statusCode}).');
+    }
+    return jsonDecode(result.body) as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> botStatus() async {
+    final result = await _client.get(_uri('/api/v1/bot/status'))
+        .timeout(const Duration(seconds: 12));
+    if (result.statusCode != 200) throw Exception('Bot-Status nicht verfügbar.');
+    return jsonDecode(result.body) as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> startBot() async {
+    final result = await _client.post(_uri('/api/v1/bot/start'))
+        .timeout(const Duration(seconds: 12));
+    if (result.statusCode != 200) {
+      throw Exception('Bot konnte nicht gestartet werden (${result.statusCode}): ${result.body}');
+    }
+    return jsonDecode(result.body) as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> stopBot() async {
+    final result = await _client.post(_uri('/api/v1/bot/stop'))
+        .timeout(const Duration(seconds: 12));
+    if (result.statusCode != 200) throw Exception('Bot konnte nicht gestoppt werden.');
+    return jsonDecode(result.body) as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> tickBot() async {
+    final result = await _client.post(
+      _uri('/api/v1/bot/tick'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'instrument_id': 'crypto:btc-eur',
+        'interval': '1h',
+        'fast_period': 5,
+        'slow_period': 20,
+        'order_budget_eur': 50,
+      }),
+    ).timeout(const Duration(seconds: 20));
+    if (result.statusCode != 200) {
+      throw Exception('Bot-Auswertung fehlgeschlagen (${result.statusCode}): ${result.body}');
+    }
+    return jsonDecode(result.body) as Map<String, dynamic>;
+  }
+
   void close() => _client.close();
 }
