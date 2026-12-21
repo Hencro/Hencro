@@ -115,7 +115,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    body: SafeArea(child: IndexedStack(index: tab, children: [_dashboard(), _markets(), _activity(), _settings()])),
+    body: SafeArea(child: IndexedStack(index: tab, children: [dashboard(), markets(), activity(), settings()])),
     bottomNavigationBar: NavigationBar(backgroundColor: panel, indicatorColor: green.withValues(alpha: .13),
       selectedIndex: tab, onDestinationSelected: (v) => setState(() => tab = v),
       destinations: const [
