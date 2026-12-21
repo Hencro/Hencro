@@ -1,3 +1,4 @@
+from datetime import datetime
 from pydantic import BaseModel, Field
 
 
@@ -9,11 +10,22 @@ class BotTickRequest(BaseModel):
     order_budget_eur: float = Field(default=50, gt=0, le=100)
 
 
+class BotActivity(BaseModel):
+    timestamp: datetime
+    event: str
+    signal: str | None = None
+    message: str
+
+
 class BotRuntimeState(BaseModel):
     running: bool = False
     environment: str = "paper"
     strategy: str = "sma_crossover"
+    interval: str = "1h"
+    last_check_at: datetime | None = None
+    next_check_at: datetime | None = None
     last_processed_candle: str | None = None
     last_signal: str = "hold"
     last_message: str = "Bot is stopped."
     simulated_orders: int = 0
+    activity: list[BotActivity] = Field(default_factory=list)
