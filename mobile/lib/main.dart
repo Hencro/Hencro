@@ -428,6 +428,16 @@ class _PaperBotCardState extends State<PaperBotCard> {
   String status = 'Bot noch nicht abgefragt.';
   String lastSignal = 'hold';
   int orders = 0;
+  DateTime? lastCheckAt;
+  DateTime? nextCheckAt;
+  List<Map<String, dynamic>> activity = [];
+
+  String _formatTime(dynamic value) {
+    if (value == null) return 'Noch keine';
+    final parsed = DateTime.tryParse(value.toString())?.toLocal();
+    if (parsed == null) return 'Noch keine';
+    return '${parsed.day.toString().padLeft(2, '0')}.${parsed.month.toString().padLeft(2, '0')}. ${parsed.hour.toString().padLeft(2, '0')}:${parsed.minute.toString().padLeft(2, '0')}';
+  }
 
   @override
   void initState() {
@@ -445,6 +455,9 @@ class _PaperBotCardState extends State<PaperBotCard> {
         running = data['running'] == true;
         lastSignal = data['last_signal']?.toString() ?? 'hold';
         orders = (data['simulated_orders'] as num?)?.toInt() ?? 0;
+        lastCheckAt = DateTime.tryParse(data['last_check_at']?.toString() ?? '');
+        nextCheckAt = DateTime.tryParse(data['next_check_at']?.toString() ?? '');
+        activity = (data['activity'] as List? ?? []).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList().reversed.take(5).toList();
         status = data['last_message']?.toString() ?? 'Status geladen.';
       });
     } catch (e) {
@@ -463,6 +476,7 @@ class _PaperBotCardState extends State<PaperBotCard> {
       if (!mounted) return;
       setState(() {
         running = data['running'] == true;
+        nextCheckAt = DateTime.tryParse(data['next_check_at']?.toString() ?? '');
         status = data['last_message']?.toString() ?? 'Paper-Bot gestartet.';
       });
     } catch (e) {
@@ -480,6 +494,7 @@ class _PaperBotCardState extends State<PaperBotCard> {
       if (!mounted) return;
       setState(() {
         running = data['running'] == true;
+        nextCheckAt = DateTime.tryParse(data['next_check_at']?.toString() ?? '');
         status = data['last_message']?.toString() ?? 'Paper-Bot gestoppt.';
       });
     } catch (e) {
@@ -500,6 +515,9 @@ class _PaperBotCardState extends State<PaperBotCard> {
       setState(() {
         lastSignal = result['signal']?.toString() ?? bot['last_signal']?.toString() ?? 'hold';
         orders = (bot['simulated_orders'] as num?)?.toInt() ?? orders;
+        lastCheckAt = DateTime.tryParse(bot['last_check_at']?.toString() ?? '');
+        nextCheckAt = DateTime.tryParse(bot['next_check_at']?.toString() ?? '');
+        activity = (bot['activity'] as List? ?? []).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList().reversed.take(5).toList();
         status = result['status'] == 'simulated'
             ? 'Paper-Order simuliert: ${result['signal']}.'
             : bot['last_message']?.toString() ?? 'Auswertung abgeschlossen.';
@@ -542,6 +560,17 @@ class _PaperBotCardState extends State<PaperBotCard> {
           style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
       const SizedBox(height: 6),
       Text(status, style: const TextStyle(color: muted, fontSize: 11)),
+      const SizedBox(height: 8),
+      Text('Letzte Prüfung: ${_formatTime(lastCheckAt?.toIso8601String())}', style: const TextStyle(color: muted, fontSize: 10)),
+      Text('Nächste Prüfung: ${_formatTime(nextCheckAt?.toIso8601String())}', style: const TextStyle(color: muted, fontSize: 10)),
+      if (activity.isNotEmpty) ...[
+        const SizedBox(height: 8),
+        const Text('LETZTE AKTIVITÄTEN', style: TextStyle(color: muted, fontSize: 9, letterSpacing: 1, fontWeight: FontWeight.w700)),
+        ...activity.map((entry) => Padding(
+          padding: const EdgeInsets.only(top: 3),
+          child: Text('${_formatTime(entry['timestamp'])} · ${entry['message'] ?? entry['event']}', style: const TextStyle(color: muted, fontSize: 10)),
+        )),
+      ],
       const SizedBox(height: 10),
       Wrap(spacing: 8, runSpacing: 8, children: [
         OutlinedButton(
@@ -566,7 +595,7 @@ class _PaperBotCardState extends State<PaperBotCard> {
         child: LinearProgressIndicator(),
       ),
       const SizedBox(height: 5),
-      const Text('Hinweis: Der Bot wertet nur bei „Jetzt auswerten“ aus. Kein Dauerbetrieb und keine echten Orders.',
+      const Text('Automatische Stundenprüfung, solange der Server aktiv ist. Der kostenlose Render-Server kann bei Inaktivität schlafen. Nur Paper-Trading; keine echten Orders.',
           style: TextStyle(color: muted, fontSize: 10)),
     ]),
   );
