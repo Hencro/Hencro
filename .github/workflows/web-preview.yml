@@ -30,7 +30,7 @@ jobs:
           channel: stable
       - run: flutter create . --platforms web
       - run: flutter pub get
-      - run: flutter build web --release --base-href /Hencro/
+      - run: flutter build web --release --base-href /Hencro/ --dart-define=HENCRO_API_URL=https://hencro.onrender.com
       - uses: actions/upload-pages-artifact@v3
         with:
           path: mobile/build/web
