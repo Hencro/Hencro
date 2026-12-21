@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from hencro.domain.instruments import AssetClass, INSTRUMENT_CATALOG, Instrument
 from hencro.domain.backtest_request import BacktestRequest
+from hencro.domain.bot import BotRuntimeState, BotTickRequest
 from hencro.domain.models import (
     Environment,
     ModeSettings,
@@ -16,6 +17,7 @@ from hencro.domain.models import (
 from hencro.services.backtesting import SmaCrossStrategy, run_backtest
 from hencro.services.candle_store import CandleStore
 from hencro.services.paper_broker import simulate_order
+from hencro.services.paper_bot import evaluate_latest_candle
 from hencro.services.portfolio import PaperPortfolio
 from hencro.services.risk import evaluate_order
 
@@ -45,6 +47,8 @@ risk_limits = RiskLimits()
 portfolio = PaperPortfolio()
 approvals: dict[str, OrderProposal] = {}
 candle_store = CandleStore()
+bot_state = BotRuntimeState()
+_bot_processed_candles: dict[str, str] = {}
 
 
 @app.get("/health")
@@ -77,6 +81,76 @@ def list_instruments(asset_class: AssetClass | None = None) -> list[Instrument]:
 def get_portfolio() -> dict:
     return portfolio.snapshot()
 
+
+@app.get("/api/v1/bot/status")
+def get_bot_status() -> BotRuntimeState:
+    return bot_state
+
+
+@app.post("/api/v1/bot/start")
+def start_bot() -> BotRuntimeState:
+    if settings.environment is not Environment.PAPER:
+        raise HTTPException(403, "The bot is restricted to paper trading.")
+    if settings.mode is not TradingMode.AUTOMATIC:
+        raise HTTPException(409, "Select automatic mode before starting the paper bot.")
+    bot_state.running = True
+    bot_state.last_message = "Paper bot enabled. It evaluates stored completed candles only when /tick is called; no background worker or live trading is active."
+    return bot_state
+
+
+@app.post("/api/v1/bot/stop")
+def stop_bot() -> BotRuntimeState:
+    bot_state.running = False
+    bot_state.last_message = "Paper bot stopped."
+    return bot_state
+
+
+@app.post("/api/v1/bot/tick")
+def tick_bot(request: BotTickRequest) -> dict:
+    if not bot_state.running:
+        raise HTTPException(409, "Start the paper bot first.")
+    if settings.environment is not Environment.PAPER:
+        raise HTTPException(403, "The bot is restricted to paper trading.")
+    if settings.mode is not TradingMode.AUTOMATIC:
+        raise HTTPException(409, "Automatic mode is required for bot ticks.")
+    try:
+        candles = candle_store.get(request.instrument_id, request.interval, limit=max(500, request.slow_period + 2))
+        signal = evaluate_latest_candle(candles, fast_period=request.fast_period, slow_period=request.slow_period)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if signal is None:
+        bot_state.last_message = "Waiting for enough completed market candles. No order was placed."
+        return {"status": "waiting_for_data", "bot": bot_state.model_dump(), "order": None}
+    candle_key = f"{signal.instrument_id}:{signal.interval}"
+    if _bot_processed_candles.get(candle_key) == signal.candle_opened_at:
+        return {"status": "already_processed", "signal": signal.signal, "bot": bot_state.model_dump(), "order": None}
+    _bot_processed_candles[candle_key] = signal.candle_opened_at
+    bot_state.last_processed_candle = signal.candle_opened_at
+    bot_state.last_signal = signal.signal
+    if signal.signal == "hold":
+        bot_state.last_message = "Strategy signal: hold. No order was placed."
+        return {"status": "no_trade", "signal": "hold", "bot": bot_state.model_dump(), "order": None}
+    current_position = portfolio.positions.get(signal.symbol)
+    held_quantity = current_position.quantity if current_position else Decimal("0")
+    if signal.signal == "buy" and held_quantity > 0:
+        bot_state.last_message = "Buy signal ignored because a paper position already exists."
+        return {"status": "position_exists", "signal": "buy", "bot": bot_state.model_dump(), "order": None}
+    if signal.signal == "sell" and held_quantity <= 0:
+        bot_state.last_message = "Sell signal ignored because there is no paper position."
+        return {"status": "no_position", "signal": "sell", "bot": bot_state.model_dump(), "order": None}
+    price = signal.reference_price
+    quantity = Decimal(str(request.order_budget_eur)) / price
+    if signal.signal == "sell":
+        quantity = min(quantity, held_quantity)
+    proposal = OrderProposal(symbol=signal.symbol, side=signal.signal, quantity=float(quantity), reference_price=float(price), rationale=f"SMA {request.fast_period}/{request.slow_period} crossover; completed candle from {signal.provider}. Paper simulation only.")
+    decision = evaluate_order(proposal, risk_limits)
+    if not decision.allowed:
+        bot_state.last_message = f"Risk gate blocked the order: {decision.reason}"
+        return {"status": "risk_blocked", "signal": signal.signal, "bot": bot_state.model_dump(), "order": None}
+    result = _execute_paper_order(proposal)
+    bot_state.simulated_orders += 1
+    bot_state.last_message = f"Paper {signal.signal} order simulated for {signal.symbol}."
+    return {"status": "simulated", "signal": signal.signal, "bot": bot_state.model_dump(), "order": result.model_dump(mode="json")}
 
 @app.post("/api/v1/backtests/sma")
 def create_sma_backtest(request: BacktestRequest) -> dict:
