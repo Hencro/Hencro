@@ -251,6 +251,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     const Text('Einstellungen', style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold)),
     const SizedBox(height: 14),
     const ApiConnectionCard(),
+    const SizedBox(height: 12),
+    const PaperBotCard(),
     const SizedBox(height: 16),
     Container(padding: const EdgeInsets.all(15), decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(16)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       const Text('Handelsmodus', style: TextStyle(fontWeight: FontWeight.w700)), const SizedBox(height: 8),
@@ -407,6 +409,165 @@ class _ApiConnectionCardState extends State<ApiConnectionCard> {
             : 'Die API-Adresse wird nach dem Hosting des Backends gesetzt.',
         style: const TextStyle(color: muted, fontSize: 10),
       ),
+    ]),
+  );
+}
+
+
+class PaperBotCard extends StatefulWidget {
+  const PaperBotCard({super.key});
+
+  @override
+  State<PaperBotCard> createState() => _PaperBotCardState();
+}
+
+class _PaperBotCardState extends State<PaperBotCard> {
+  final HencroApiClient api = HencroApiClient();
+  bool busy = false;
+  bool running = false;
+  String status = 'Bot noch nicht abgefragt.';
+  String lastSignal = 'hold';
+  int orders = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    if (api.isConfigured) _loadStatus();
+  }
+
+  Future<void> _loadStatus() async {
+    if (!api.isConfigured || busy) return;
+    setState(() => busy = true);
+    try {
+      final data = await api.botStatus();
+      if (!mounted) return;
+      setState(() {
+        running = data['running'] == true;
+        lastSignal = data['last_signal']?.toString() ?? 'hold';
+        orders = (data['simulated_orders'] as num?)?.toInt() ?? 0;
+        status = data['last_message']?.toString() ?? 'Status geladen.';
+      });
+    } catch (e) {
+      if (mounted) setState(() => status = e.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> _start() async {
+    if (!api.isConfigured || busy) return;
+    setState(() => busy = true);
+    try {
+      await api.setAutomaticMode();
+      final data = await api.startBot();
+      if (!mounted) return;
+      setState(() {
+        running = data['running'] == true;
+        status = data['last_message']?.toString() ?? 'Paper-Bot gestartet.';
+      });
+    } catch (e) {
+      if (mounted) setState(() => status = e.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> _stop() async {
+    if (!api.isConfigured || busy) return;
+    setState(() => busy = true);
+    try {
+      final data = await api.stopBot();
+      if (!mounted) return;
+      setState(() {
+        running = data['running'] == true;
+        status = data['last_message']?.toString() ?? 'Paper-Bot gestoppt.';
+      });
+    } catch (e) {
+      if (mounted) setState(() => status = e.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> _tick() async {
+    if (!api.isConfigured || busy || !running) return;
+    setState(() => busy = true);
+    try {
+      await api.syncKraken(interval: '1h', limit: 500);
+      final result = await api.tickBot();
+      final bot = Map<String, dynamic>.from(result['bot'] as Map? ?? {});
+      if (!mounted) return;
+      setState(() {
+        lastSignal = result['signal']?.toString() ?? bot['last_signal']?.toString() ?? 'hold';
+        orders = (bot['simulated_orders'] as num?)?.toInt() ?? orders;
+        status = result['status'] == 'simulated'
+            ? 'Paper-Order simuliert: ${result['signal']}.'
+            : bot['last_message']?.toString() ?? 'Auswertung abgeschlossen.';
+      });
+    } catch (e) {
+      if (mounted) setState(() => status = e.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    api.close();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.all(15),
+    decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(16)),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        const Expanded(child: Text('PAPER-BOT · BTC/EUR', style: TextStyle(fontWeight: FontWeight.w700))),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+          decoration: BoxDecoration(
+            color: (running ? green : muted).withValues(alpha: .13),
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Text(running ? 'GESTARTET' : 'GESTOPPT',
+              style: TextStyle(color: running ? green : muted, fontSize: 9, fontWeight: FontWeight.w800)),
+        ),
+      ]),
+      const SizedBox(height: 8),
+      const Text('Strategie: SMA 5/20 · 50 € je Signal · nur simulierte Orders.',
+          style: TextStyle(color: muted, fontSize: 11)),
+      const SizedBox(height: 8),
+      Text('Letztes Signal: ${lastSignal.toUpperCase()} · Paper-Orders: $orders',
+          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+      const SizedBox(height: 6),
+      Text(status, style: const TextStyle(color: muted, fontSize: 11)),
+      const SizedBox(height: 10),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        OutlinedButton(
+          onPressed: busy || !api.isConfigured ? null : _loadStatus,
+          child: const Text('Status'),
+        ),
+        FilledButton.tonal(
+          onPressed: busy || !api.isConfigured || running ? null : _start,
+          child: const Text('Bot starten'),
+        ),
+        OutlinedButton(
+          onPressed: busy || !api.isConfigured || !running ? null : _tick,
+          child: const Text('Jetzt auswerten'),
+        ),
+        OutlinedButton(
+          onPressed: busy || !api.isConfigured || !running ? null : _stop,
+          child: const Text('Stoppen'),
+        ),
+      ]),
+      if (busy) const Padding(
+        padding: EdgeInsets.only(top: 8),
+        child: LinearProgressIndicator(),
+      ),
+      const SizedBox(height: 5),
+      const Text('Hinweis: Der Bot wertet nur bei „Jetzt auswerten“ aus. Kein Dauerbetrieb und keine echten Orders.',
+          style: TextStyle(color: muted, fontSize: 10)),
     ]),
   );
 }
