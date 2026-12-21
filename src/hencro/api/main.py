@@ -1,4 +1,7 @@
+import os
+
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 
 from hencro.domain.instruments import AssetClass, INSTRUMENT_CATALOG, Instrument
 from hencro.domain.backtest_request import BacktestRequest
@@ -16,7 +19,25 @@ from hencro.services.paper_broker import simulate_order
 from hencro.services.portfolio import PaperPortfolio
 from hencro.services.risk import evaluate_order
 
-app = FastAPI(title="HENCRO Trading API", version="0.3.0")
+app = FastAPI(title="HENCRO Trading API", version="0.4.0")
+
+# Browser clients (GitHub Pages) need CORS. Restrict production origins via
+# HENCRO_CORS_ORIGINS, a comma-separated list. Local development is allowed.
+_cors_origins = [
+    origin.strip()
+    for origin in os.getenv(
+        "HENCRO_CORS_ORIGINS",
+        "http://localhost:3000,http://localhost:5000,http://127.0.0.1:5000,https://hencro.github.io",
+    ).split(",")
+    if origin.strip()
+]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "OPTIONS"],
+    allow_headers=["Content-Type", "Accept"],
+)
 
 # Demo-only in-memory state. This is intentionally not production persistence.
 settings = ModeSettings()
