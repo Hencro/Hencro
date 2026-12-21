@@ -1,7 +1,7 @@
 import os
 from decimal import Decimal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Body, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 from hencro.domain.instruments import AssetClass, INSTRUMENT_CATALOG, Instrument
@@ -64,10 +64,17 @@ def get_settings() -> ModeSettings:
 
 
 @app.put("/api/v1/settings/mode")
-def set_mode(mode: TradingMode) -> ModeSettings:
+def set_mode(
+    mode: TradingMode | None = None,
+    payload: TradingMode | None = Body(default=None),
+) -> ModeSettings:
+    """Accept mode as a query parameter or a raw JSON enum string for client compatibility."""
+    selected_mode = mode or payload
+    if selected_mode is None:
+        raise HTTPException(422, "Provide mode as a query parameter or JSON string.")
     if settings.environment is Environment.LIVE:
         raise HTTPException(403, "Live mode changes require the protected live-trading workflow.")
-    settings.mode = mode
+    settings.mode = selected_mode
     return settings
 
 
