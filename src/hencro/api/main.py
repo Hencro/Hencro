@@ -9,14 +9,15 @@ from hencro.domain.models import (
     TradingMode,
 )
 from hencro.services.paper_broker import simulate_order
+from hencro.services.portfolio import PaperPortfolio
 from hencro.services.risk import evaluate_order
 
-app = FastAPI(title="HENCRO Trading API", version="0.1.0")
+app = FastAPI(title="HENCRO Trading API", version="0.2.0")
 
-# Temporary in-memory settings for the first scaffold. Replace with per-user DB storage
-# and authentication before any deployment beyond local development.
+# Demo-only in-memory state. This is intentionally not production persistence.
 settings = ModeSettings()
 risk_limits = RiskLimits()
+portfolio = PaperPortfolio()
 approvals: dict[str, OrderProposal] = {}
 
 
@@ -32,11 +33,36 @@ def get_settings() -> ModeSettings:
 
 @app.put("/api/v1/settings/mode")
 def set_mode(mode: TradingMode) -> ModeSettings:
-    # Live mode is deliberately unavailable in this initial scaffold.
     if settings.environment is Environment.LIVE:
         raise HTTPException(403, "Live mode changes require the protected live-trading workflow.")
     settings.mode = mode
     return settings
+
+
+@app.get("/api/v1/portfolio")
+def get_portfolio() -> dict:
+    return portfolio.snapshot()
+
+
+def _execute_paper_order(proposal: OrderProposal) -> OrderResult:
+    order_id = simulate_order(proposal)
+    try:
+        portfolio.execute(proposal, order_id)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+    decision = evaluate_order(proposal, risk_limits)
+    return OrderResult(
+        id=order_id,
+        status="simulated",
+        mode=settings.mode,
+        environment=settings.environment,
+        symbol=proposal.symbol,
+        side=proposal.side,
+        quantity=proposal.quantity,
+        estimated_value_eur=round(decision.estimated_value_eur, 2),
+        message="Paper order simulated and added to the virtual portfolio. No real funds were used.",
+    )
 
 
 @app.post("/api/v1/orders/propose", response_model=None)
@@ -55,18 +81,7 @@ def propose_order(proposal: OrderProposal) -> dict | OrderResult:
             "message": "Paper order proposal created. Explicit approval is required.",
         }
 
-    order_id = simulate_order(proposal)
-    return OrderResult(
-        id=order_id,
-        status="simulated",
-        mode=settings.mode,
-        environment=settings.environment,
-        symbol=proposal.symbol,
-        side=proposal.side,
-        quantity=proposal.quantity,
-        estimated_value_eur=round(decision.estimated_value_eur, 2),
-        message="Paper order simulated. No real funds were used.",
-    )
+    return _execute_paper_order(proposal)
 
 
 @app.post("/api/v1/orders/approve/{approval_id}")
@@ -77,19 +92,7 @@ def approve_order(approval_id: str) -> OrderResult:
     if proposal is None:
         raise HTTPException(404, "Approval proposal not found or already used.")
 
-    # Re-check risk at approval time.
     decision = evaluate_order(proposal, risk_limits)
     if not decision.allowed:
         raise HTTPException(422, decision.reason)
-
-    return OrderResult(
-        id=simulate_order(proposal),
-        status="simulated",
-        mode=settings.mode,
-        environment=settings.environment,
-        symbol=proposal.symbol,
-        side=proposal.side,
-        quantity=proposal.quantity,
-        estimated_value_eur=round(decision.estimated_value_eur, 2),
-        message="Approved paper order simulated. No real funds were used.",
-    )
+    return _execute_paper_order(proposal)
