@@ -57,8 +57,50 @@ class _DashboardScreenState extends State<DashboardScreen> {
   final List<Trade> trades = [];
   int tab = 0;
   bool automatic = false;
+  final HencroApiClient marketApi = HencroApiClient();
+  double? liveBtcPrice;
+  DateTime? marketUpdatedAt;
+  bool loadingMarket = false;
+  String? marketError;
+  int storedCandles = 0;
 
-  double get invested => holdings.entries.fold(0, (s, e) => s + e.value * assets.firstWhere((a) => a.symbol == e.key).price);
+  @override
+  void initState() {
+    super.initState();
+    _refreshBtcMarket();
+  }
+
+  double priceFor(Asset asset) =>
+      asset.symbol == 'BTC' && liveBtcPrice != null ? liveBtcPrice! : asset.price;
+
+  Future<void> _refreshBtcMarket() async {
+    if (!marketApi.isConfigured || loadingMarket) return;
+    setState(() { loadingMarket = true; marketError = null; });
+    try {
+      await marketApi.syncKraken(interval: '1h', limit: 500);
+      final data = await marketApi.fetchCandles(interval: '1h', limit: 100);
+      final rows = (data['candles'] as List<dynamic>? ?? []);
+      if (rows.isNotEmpty) {
+        final latest = Map<String, dynamic>.from(rows.last as Map);
+        final price = (latest['close'] as num).toDouble();
+        if (mounted) {
+          setState(() {
+            liveBtcPrice = price;
+            storedCandles = rows.length;
+            marketUpdatedAt = DateTime.now();
+          });
+        }
+      } else if (mounted) {
+        setState(() { storedCandles = 0; marketError = 'Noch keine abgeschlossenen BTC/EUR-Kerzen vorhanden.'; });
+      }
+    } catch (e) {
+      if (mounted) setState(() { marketError = e.toString().replaceFirst('Exception: ', ''); });
+    } finally {
+      if (mounted) setState(() { loadingMarket = false; });
+    }
+  }
+
+  double get invested => holdings.entries.fold(0, (s, e) => s + e.value * priceFor(assets.firstWhere((a) => a.symbol == e.key)));
   double get totalValue => cash + invested;
   double get fees => trades.fold(0, (s, t) => s + t.fee);
   String money(double v) => v.toStringAsFixed(2).replaceAll('.', ',') + ' €';
@@ -71,7 +113,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final value = await showDialog<double>(context: context, builder: (context) => AlertDialog(
       backgroundColor: panel, title: Text((buy ? 'Kaufen: ' : 'Verkaufen: ') + asset.name),
       content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('Simulierter Kurs: ' + money(asset.price), style: const TextStyle(color: muted)),
+        Text('Kurs: ' + money(priceFor(asset)), style: const TextStyle(color: muted)),
         if (!buy) Text('Bestand: ' + amount(held) + ' ' + asset.symbol, style: const TextStyle(color: muted)),
         const SizedBox(height: 14),
         TextField(controller: controller, keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -92,22 +134,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (buy) {
       final cost = value * (1 + rate);
       if (cost > cash) { notify('Nicht genügend virtuelles Guthaben.'); return; }
-      final qty = value / asset.price;
+      final qty = value / priceFor(asset);
       setState(() {
         cash -= cost;
         holdings[asset.symbol] = held + qty;
-        trades.insert(0, Trade(asset, true, qty, asset.price, value * rate, DateTime.now()));
+        trades.insert(0, Trade(asset, true, qty, priceFor(asset), value * rate, DateTime.now()));
       });
       notify(asset.symbol + ' im Paper-Trading gekauft.');
     } else {
       if (value > held + 1e-10) { notify('Du hast nicht genügend ' + asset.symbol + '.'); return; }
-      final gross = value * asset.price;
+      final gross = value * priceFor(asset);
       final fee = gross * rate;
       setState(() {
         cash += gross - fee;
         final left = held - value;
         if (left < 1e-10) { holdings.remove(asset.symbol); } else { holdings[asset.symbol] = left; }
-        trades.insert(0, Trade(asset, false, value, asset.price, fee, DateTime.now()));
+        trades.insert(0, Trade(asset, false, value, priceFor(asset), fee, DateTime.now()));
       });
       notify(asset.symbol + ' im Paper-Trading verkauft.');
     }
@@ -157,8 +199,26 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget markets() => ListView(padding: const EdgeInsets.fromLTRB(20, 14, 20, 28), children: [
     header(), const SizedBox(height: 25),
     const Text('Märkte', style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold)),
-    const Text('Wähle einen Markt und teste Kauf oder Verkauf.', style: TextStyle(color: muted)),
-    const SizedBox(height: 15), pill('SIMULIERTE KURSE · NICHT LIVE', Colors.orange),
+    const Text('BTC/EUR von Kraken · übrige Kurse sind weiterhin Demo-Werte.', style: TextStyle(color: muted)),
+    const SizedBox(height: 15),
+    Container(padding: const EdgeInsets.all(14), decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(15)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        const Expanded(child: Text('BITCOIN / EURO', style: TextStyle(fontWeight: FontWeight.w700, letterSpacing: 1))),
+        if (liveBtcPrice != null) pill('KRAKEN-DATEN', green) else pill('NOCH NICHT GELADEN', Colors.orange),
+      ]),
+      const SizedBox(height: 10),
+      Text(liveBtcPrice == null ? '—' : money(liveBtcPrice!), style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800)),
+      Text(marketUpdatedAt == null ? 'Abgeschlossene 1-Stunden-Kerzen · keine Echtzeit-Tickdaten' : '$storedCandles gespeicherte Kerzen · aktualisiert ${marketUpdatedAt!.hour.toString().padLeft(2, '0')}:${marketUpdatedAt!.minute.toString().padLeft(2, '0')}', style: const TextStyle(color: muted, fontSize: 11)),
+      if (marketError != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(marketError!, style: const TextStyle(color: Colors.orange, fontSize: 11))),
+      const SizedBox(height: 8),
+      Align(alignment: Alignment.centerRight, child: FilledButton.tonalIcon(onPressed: loadingMarket ? null : _refreshBtcMarket, icon: loadingMarket ? const SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.sync), label: Text(loadingMarket ? 'Lade Marktdaten …' : 'Kraken-Daten aktualisieren'))),
+    ])),
+    const SizedBox(height: 14),
+    if (liveBtcPrice != null) ...[
+      pill('BTC/EUR · ABGESCHLOSSENE MARKTKERZEN', green),
+    ] else ...[
+      pill('DEMO-KURSE · NOCH KEINE LIVE-DATEN', Colors.orange),
+    ],
     const SizedBox(height: 14), ...assets.map((a) => assetTile(a, true)),
   ]);
 
@@ -233,8 +293,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
             Text(a.pair, style: const TextStyle(color: muted, fontSize: 10)),
           ])),
           Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-            Text(money(a.price), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
-            Text(held > 0 ? 'Bestand: ' + amount(held) : 'Demo-Kurs', style: const TextStyle(color: muted, fontSize: 9)),
+            Text(money(priceFor(a)), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+            Text(a.symbol == 'BTC' && liveBtcPrice != null ? 'Kraken · Live-Marktdaten' : held > 0 ? 'Bestand: ' + amount(held) : 'Demo-Kurs', style: const TextStyle(color: muted, fontSize: 9)),
           ]),
         ]),
         if (actions) ...[
@@ -256,7 +316,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         Text(a.name, style: const TextStyle(fontWeight: FontWeight.w700)),
         Text(amount(q) + ' ' + a.symbol, style: const TextStyle(color: muted, fontSize: 11)),
       ])),
-      Text(money(q * a.price), style: const TextStyle(fontWeight: FontWeight.w700)),
+      Text(money(q * priceFor(a)), style: const TextStyle(fontWeight: FontWeight.w700)),
     ]));
 
   Widget empty(String title, String subtitle, IconData icon) => Container(padding: const EdgeInsets.all(22),
