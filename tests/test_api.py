@@ -56,6 +56,12 @@ def test_assisted_order_requires_approval_and_updates_portfolio_after_approval()
     assert portfolio["holdings"][0]["quantity"] == 0.001
 
 
+def test_mode_endpoint_accepts_raw_json_string_body():
+    response = client.put("/api/v1/settings/mode", json="automatic")
+    assert response.status_code == 200
+    assert response.json()["mode"] == "automatic"
+
+
 def test_automatic_mode_simulates_order_and_updates_portfolio():
     client.put("/api/v1/settings/mode", params={"mode": "automatic"})
     response = client.post("/api/v1/orders/propose", json={
