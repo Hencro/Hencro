@@ -74,7 +74,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
       const SizedBox(height: 7),
       const Text('10.000,00 €', style: TextStyle(fontSize: 34, fontWeight: FontWeight.w700, letterSpacing: -.8)),
       const SizedBox(height: 5),
-      const Row(children: [Icon(Icons.shield_outlined, size: 14, color: green), SizedBox(width: 6), Text('Virtuelles Guthaben · Noch keine Trades', style: TextStyle(color: muted, fontSize: 12))]),
+      const Row(children: [
+        Icon(Icons.shield_outlined, size: 14, color: green),
+        SizedBox(width: 6),
+        Expanded(child: Text(
+          'Virtuelles Guthaben · Noch keine Trades',
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(color: muted, fontSize: 12),
+        )),
+      ]),
       const SizedBox(height: 22),
       Container(
         height: 128,
