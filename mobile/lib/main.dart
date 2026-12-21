@@ -208,7 +208,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ]),
       const SizedBox(height: 10),
       Text(liveBtcPrice == null ? '—' : money(liveBtcPrice!), style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800)),
-      Text(marketUpdatedAt == null ? 'Abgeschlossene 1-Stunden-Kerzen · keine Echtzeit-Tickdaten' : '$storedCandles gespeicherte Kerzen · aktualisiert ${marketUpdatedAt!.hour.toString().padLeft(2, '0')}:${marketUpdatedAt!.minute.toString().padLeft(2, '0')}', style: const TextStyle(color: muted, fontSize: 11)),
+      Text(marketUpdatedAt == null ? 'Abgeschlossene 1-Stunden-Kerzen · keine Echtzeit-Tickdaten' : '$storedCandles gespeicherte Kerzen · abgerufen ${marketUpdatedAt!.hour.toString().padLeft(2, '0')}:${marketUpdatedAt!.minute.toString().padLeft(2, '0')}', style: const TextStyle(color: muted, fontSize: 11)),
       if (marketError != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(marketError!, style: const TextStyle(color: Colors.orange, fontSize: 11))),
       const SizedBox(height: 8),
       Align(alignment: Alignment.centerRight, child: FilledButton.tonalIcon(onPressed: loadingMarket ? null : _refreshBtcMarket, icon: loadingMarket ? const SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.sync), label: Text(loadingMarket ? 'Lade Marktdaten …' : 'Kraken-Daten aktualisieren'))),
@@ -268,7 +268,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       OutlinedButton.icon(onPressed: resetAccount, icon: const Icon(Icons.restart_alt), label: const Text('Paper-Konto zurücksetzen')),
     ])),
     const SizedBox(height: 18),
-    const Text('Sicherheit: ausschließlich lokale Simulation. Keine Broker-Verbindung und keine echten Orders.', style: TextStyle(color: muted, fontSize: 11, height: 1.5)),
+    const Text('Sicherheit: Orders bleiben Paper-Trading. Kraken liefert nur BTC/EUR-Marktdaten; andere Kurse sind Demo-Werte. Keine echten Orders.', style: TextStyle(color: muted, fontSize: 11, height: 1.5)),
   ]);
 
   Future<void> resetAccount() async {
@@ -294,7 +294,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ])),
           Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
             Text(money(priceFor(a)), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
-            Text(a.symbol == 'BTC' && liveBtcPrice != null ? 'Kraken · Live-Marktdaten' : held > 0 ? 'Bestand: ' + amount(held) : 'Demo-Kurs', style: const TextStyle(color: muted, fontSize: 9)),
+            Text(a.symbol == 'BTC' && liveBtcPrice != null ? 'Kraken · 1h-Daten' : held > 0 ? 'Bestand: ' + amount(held) : 'Demo-Kurs', style: const TextStyle(color: muted, fontSize: 9)),
           ]),
         ]),
         if (actions) ...[
