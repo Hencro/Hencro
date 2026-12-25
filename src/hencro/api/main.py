@@ -3,6 +3,7 @@ import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+import threading
 
 from fastapi import Body, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -23,6 +24,7 @@ from hencro.services.candle_store import CandleStore
 from hencro.services.paper_broker import simulate_order
 from hencro.services.paper_bot import evaluate_latest_candle
 from hencro.services.kraken_market_data import KrakenMarketDataError, fetch_kraken_ohlc
+from hencro.services.kraken_stream import BalancedTickStrategy, stream_kraken_btc_eur
 from hencro.services.portfolio import PaperPortfolio
 from hencro.services.risk import evaluate_order
 
@@ -70,6 +72,11 @@ approvals: dict[str, OrderProposal] = {}
 candle_store = CandleStore()
 bot_state = BotRuntimeState()
 _bot_processed_candles: dict[str, str] = {}
+_live_stream_task: asyncio.Task | None = None
+_live_stream_stop = asyncio.Event()
+_live_strategy = BalancedTickStrategy()
+_live_order_lock = threading.Lock()
+_live_status: dict = {"connected": False, "last_quote": None, "last_decision": None, "strategy": "balanced_ema_momentum", "analysis": "each_quote"}
 
 
 @app.get("/health")
@@ -159,6 +166,70 @@ def get_bot_status() -> BotRuntimeState:
     return bot_state
 
 
+@app.get("/api/v1/market-data/live/status")
+def get_live_market_status() -> dict:
+    return {**_live_status, "running": bot_state.running, "paper_only": True}
+
+
+async def _on_live_quote(quote) -> None:
+    _live_status["connected"] = True
+    _live_status["last_quote"] = quote.model_dump(mode="json")
+    if not bot_state.running or settings.mode is not TradingMode.AUTOMATIC:
+        return
+    signal, rationale = _live_strategy.evaluate(quote)
+    _live_status["last_decision"] = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "signal": signal,
+        "rationale": rationale,
+        "price": float(quote.last) if quote.last is not None else None,
+    }
+    bot_state.last_check_at = datetime.now(timezone.utc)
+    bot_state.last_signal = signal
+    bot_state.last_message = rationale
+    if signal == "hold":
+        return
+    now = datetime.now(timezone.utc)
+    if _live_strategy.last_order_at and (now - _live_strategy.last_order_at).total_seconds() < 60:
+        bot_state.last_message = "Cooldown active: no paper order for 60 seconds after a fill."
+        return
+    with _live_order_lock:
+        current_position = portfolio.positions.get("BTC/EUR")
+        held = current_position.quantity if current_position else Decimal("0")
+        if signal == "buy" and held > 0:
+            bot_state.last_message = "Buy signal ignored: a BTC/EUR paper position already exists."
+            return
+        if signal == "sell" and held <= 0:
+            bot_state.last_message = "Sell signal ignored: no BTC/EUR paper position exists."
+            return
+        price = quote.ask if signal == "buy" and quote.ask else quote.bid if signal == "sell" and quote.bid else quote.last
+        if price is None:
+            return
+        quantity = Decimal("50") / price if signal == "buy" else held
+        proposal = OrderProposal(
+            symbol="BTC/EUR", side=signal, quantity=float(quantity), reference_price=float(price),
+            rationale=f"Live Kraken ticker; balanced EMA9/EMA21 + momentum. {rationale} Paper only."
+        )
+        decision = evaluate_order(proposal, risk_limits)
+        if not decision.allowed:
+            bot_state.last_message = f"Risk gate blocked live-tick paper order: {decision.reason}"
+            _record_bot_activity("risk_blocked", bot_state.last_message, signal)
+            return
+        result = _execute_paper_order(proposal)
+        _live_strategy.last_order_at = now
+        bot_state.simulated_orders += 1
+        bot_state.last_message = f"Paper {signal} simulated from live BTC/EUR ticker."
+        _record_bot_activity("paper_order", bot_state.last_message, signal)
+        _live_status["last_order"] = result.model_dump(mode="json")
+
+
+async def _live_market_stream_loop() -> None:
+    _live_status["connected"] = False
+    try:
+        await stream_kraken_btc_eur(_on_live_quote, _live_stream_stop)
+    finally:
+        _live_status["connected"] = False
+
+
 def _record_bot_activity(event: str, message: str, signal: str | None = None) -> None:
     bot_state.activity.append({
         "timestamp": datetime.now(timezone.utc),
@@ -194,13 +265,20 @@ def _scheduled_bot_check() -> None:
 
 @app.post("/api/v1/bot/start")
 def start_bot() -> BotRuntimeState:
+    global _live_stream_task
     if settings.environment is not Environment.PAPER:
         raise HTTPException(403, "The bot is restricted to paper trading.")
     if settings.mode is not TradingMode.AUTOMATIC:
         raise HTTPException(409, "Select automatic mode before starting the paper bot.")
     bot_state.running = True
-    bot_state.next_check_at = datetime.now(timezone.utc) + BOT_INTERVAL
-    bot_state.last_message = "Paper bot started. The first automatic hourly check is scheduled."
+    bot_state.interval = "tick"
+    bot_state.next_check_at = None
+    _live_strategy.prices.clear()
+    _live_strategy.last_order_at = None
+    _live_stream_stop.clear()
+    if _live_stream_task is None or _live_stream_task.done():
+        _live_stream_task = asyncio.get_running_loop().create_task(_live_market_stream_loop())
+    bot_state.last_message = "Paper bot started. Waiting for live Kraken BTC/EUR ticker updates."
     _record_bot_activity("started", bot_state.last_message)
     return bot_state
 
@@ -209,6 +287,7 @@ def start_bot() -> BotRuntimeState:
 def stop_bot() -> BotRuntimeState:
     bot_state.running = False
     bot_state.next_check_at = None
+    _live_stream_stop.set()
     bot_state.last_message = "Paper bot stopped."
     _record_bot_activity("stopped", bot_state.last_message)
     return bot_state
