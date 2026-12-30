@@ -67,7 +67,7 @@ app.add_middleware(
 # Demo-only in-memory state. This is intentionally not production persistence.
 settings = ModeSettings()
 risk_limits = RiskLimits()
-portfolio = PaperPortfolio()
+portfolio = PaperPortfolio(starting_cash_eur=Decimal("100"))
 approvals: dict[str, OrderProposal] = {}
 candle_store = CandleStore()
 bot_state = BotRuntimeState()
@@ -76,7 +76,21 @@ _live_stream_task: asyncio.Task | None = None
 _live_stream_stop = asyncio.Event()
 _live_strategy = BalancedTickStrategy()
 _live_order_lock = threading.Lock()
-_live_status: dict = {"connected": False, "last_quote": None, "last_decision": None, "strategy": "balanced_ema_momentum", "analysis": "each_quote"}
+_live_status: dict = {
+    "connected": False,
+    "last_quote": None,
+    "last_decision": None,
+    "strategy": "balanced_ema_momentum",
+    "analysis": "each_quote",
+    "paper_config": {
+        "symbol": "BTC/EUR",
+        "starting_capital_eur": 100.0,
+        "leverage_variants": [2, 3, 5],
+        "risk_per_trade_pct": 0.5,
+        "risk_budget_eur": 0.50,
+        "execution": "paper_only",
+    },
+}
 
 
 @app.get("/health")
