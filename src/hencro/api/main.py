@@ -9,6 +9,7 @@ from fastapi import Body, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 from hencro.domain.instruments import AssetClass, INSTRUMENT_CATALOG, Instrument
+from hencro.domain.market_data import MarketDataStatus
 from hencro.domain.backtest_request import BacktestRequest
 from hencro.domain.bot import BotRuntimeState, BotTickRequest
 from hencro.domain.models import (
@@ -188,6 +189,15 @@ def get_live_market_status() -> dict:
 async def _on_live_quote(quote) -> None:
     _live_status["connected"] = True
     _live_status["last_quote"] = quote.model_dump(mode="json")
+    # Never make a trading decision from delayed or stale market data.
+    if quote.status is not MarketDataStatus.LIVE:
+        _live_status["last_decision"] = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "signal": "hold",
+            "rationale": f"Quote rejected: market data status is {quote.status.value}.",
+            "price": float(quote.last) if quote.last is not None else None,
+        }
+        return
     if not bot_state.running or settings.mode is not TradingMode.AUTOMATIC:
         return
     signal, rationale = _live_strategy.evaluate(quote)
