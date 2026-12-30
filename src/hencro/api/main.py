@@ -275,19 +275,21 @@ def _scheduled_bot_check() -> None:
 
 @app.post("/api/v1/bot/start")
 async def start_bot() -> BotRuntimeState:
-    global _live_stream_task
+    global _live_stream_task, _live_stream_stop
     if settings.environment is not Environment.PAPER:
         raise HTTPException(403, "The bot is restricted to paper trading.")
     if settings.mode is not TradingMode.AUTOMATIC:
         raise HTTPException(409, "Select automatic mode before starting the paper bot.")
+    if bot_state.running and _live_stream_task is not None and not _live_stream_task.done():
+        return bot_state
     bot_state.running = True
     bot_state.interval = "tick"
     bot_state.next_check_at = None
     _live_strategy.prices.clear()
     _live_strategy.last_order_at = None
-    _live_stream_stop.clear()
     if _live_stream_task is None or _live_stream_task.done():
-        _live_stream_task = asyncio.get_running_loop().create_task(_live_market_stream_loop())
+        _live_stream_stop = asyncio.Event()
+        _live_stream_task = asyncio.create_task(_live_market_stream_loop())
     bot_state.last_message = "Paper bot started. Waiting for live Kraken BTC/EUR ticker updates."
     _record_bot_activity("started", bot_state.last_message)
     return bot_state
@@ -298,6 +300,13 @@ async def stop_bot() -> BotRuntimeState:
     bot_state.running = False
     bot_state.next_check_at = None
     _live_stream_stop.set()
+    if (_live_stream_task is not None and not _live_stream_task.done()
+            and _live_stream_task.get_loop() is asyncio.get_running_loop()):
+        _live_stream_task.cancel()
+        try:
+            await _live_stream_task
+        except asyncio.CancelledError:
+            pass
     bot_state.last_message = "Paper bot stopped."
     _record_bot_activity("stopped", bot_state.last_message)
     return bot_state
