@@ -27,6 +27,7 @@ from hencro.services.paper_bot import evaluate_latest_candle
 from hencro.services.kraken_market_data import KrakenMarketDataError, fetch_kraken_ohlc
 from hencro.services.kraken_stream import BalancedTickStrategy, stream_kraken_btc_eur
 from hencro.services.portfolio import PaperPortfolio
+from hencro.services.leveraged_paper import LeveragedPaperEngine
 from hencro.services.risk import evaluate_order
 
 BOT_INTERVAL = timedelta(hours=1)
@@ -77,6 +78,7 @@ _live_stream_task: asyncio.Task | None = None
 _live_stream_stop = asyncio.Event()
 _live_strategy = BalancedTickStrategy()
 _live_order_lock = threading.Lock()
+_leveraged_engine = LeveragedPaperEngine()
 _live_status: dict = {
     "connected": False,
     "last_quote": None,
@@ -183,7 +185,8 @@ def get_bot_status() -> BotRuntimeState:
 
 @app.get("/api/v1/market-data/live/status")
 def get_live_market_status() -> dict:
-    return {**_live_status, "running": bot_state.running, "paper_only": True}
+    return {**_live_status, "running": bot_state.running, "paper_only": True,
+            "leveraged_paper": get_leveraged_paper()}
 
 
 async def _on_live_quote(quote) -> None:
@@ -210,40 +213,23 @@ async def _on_live_quote(quote) -> None:
     bot_state.last_check_at = datetime.now(timezone.utc)
     bot_state.last_signal = signal
     bot_state.last_message = rationale
-    if signal == "hold":
+    if settings.environment is not Environment.PAPER or quote.bid is None or quote.ask is None:
         return
-    now = datetime.now(timezone.utc)
-    if _live_strategy.last_order_at and (now - _live_strategy.last_order_at).total_seconds() < 60:
-        bot_state.last_message = "Cooldown active: no paper order for 60 seconds after a fill."
-        return
+    # Protective exits run even when the signal is hold or the spread is wide.
     with _live_order_lock:
-        current_position = portfolio.positions.get("BTC/EUR")
-        held = current_position.quantity if current_position else Decimal("0")
-        if signal == "buy" and held > 0:
-            bot_state.last_message = "Buy signal ignored: a BTC/EUR paper position already exists."
-            return
-        if signal == "sell" and held <= 0:
-            bot_state.last_message = "Sell signal ignored: no BTC/EUR paper position exists."
-            return
-        price = quote.ask if signal == "buy" and quote.ask else quote.bid if signal == "sell" and quote.bid else quote.last
-        if price is None:
-            return
-        quantity = Decimal("50") / price if signal == "buy" else held
-        proposal = OrderProposal(
-            symbol="BTC/EUR", side=signal, quantity=float(quantity), reference_price=float(price),
-            rationale=f"Live Kraken ticker; balanced EMA9/EMA21 + momentum. {rationale} Paper only."
-        )
-        decision = evaluate_order(proposal, risk_limits)
-        if not decision.allowed:
-            bot_state.last_message = f"Risk gate blocked live-tick paper order: {decision.reason}"
-            _record_bot_activity("risk_blocked", bot_state.last_message, signal)
-            return
-        result = _execute_paper_order(proposal)
-        _live_strategy.last_order_at = now
-        bot_state.simulated_orders += 1
-        bot_state.last_message = f"Paper {signal} simulated from live BTC/EUR ticker."
-        _record_bot_activity("paper_order", bot_state.last_message, signal)
-        _live_status["last_order"] = result.model_dump(mode="json")
+        events = _leveraged_engine.step(signal, quote.bid, quote.ask, datetime.now(timezone.utc))
+        for event in events:
+            message = f"Paper {event['leverage']}x: {event['event']}"
+            _record_bot_activity("leveraged_paper", message, signal)
+        if events:
+            _live_status["last_leveraged_events"] = events
+            bot_state.simulated_orders += len(events)
+
+
+@app.get("/api/v1/bot/leveraged-paper")
+def get_leveraged_paper() -> dict:
+    with _live_order_lock:
+        return _leveraged_engine.snapshot()
 
 
 async def _live_market_stream_loop() -> None:
@@ -327,7 +313,9 @@ def tick_bot(request: BotTickRequest) -> dict:
         raise HTTPException(409, "Automatic mode is required for bot ticks.")
     now = datetime.now(timezone.utc)
     bot_state.last_check_at = now
-    bot_state.next_check_at = now + BOT_INTERVAL
+    # Manual candle tests stay separate from the live leveraged strategy.
+    if bot_state.interval != "tick":
+        bot_state.next_check_at = now + BOT_INTERVAL
     try:
         candles = candle_store.get(request.instrument_id, request.interval, limit=max(500, request.slow_period + 2))
         signal = evaluate_latest_candle(candles, fast_period=request.fast_period, slow_period=request.slow_period)
