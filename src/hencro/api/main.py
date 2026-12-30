@@ -264,7 +264,7 @@ def _scheduled_bot_check() -> None:
 
 
 @app.post("/api/v1/bot/start")
-def start_bot() -> BotRuntimeState:
+async def start_bot() -> BotRuntimeState:
     global _live_stream_task
     if settings.environment is not Environment.PAPER:
         raise HTTPException(403, "The bot is restricted to paper trading.")
@@ -284,7 +284,7 @@ def start_bot() -> BotRuntimeState:
 
 
 @app.post("/api/v1/bot/stop")
-def stop_bot() -> BotRuntimeState:
+async def stop_bot() -> BotRuntimeState:
     bot_state.running = False
     bot_state.next_check_at = None
     _live_stream_stop.set()
