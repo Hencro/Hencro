@@ -45,7 +45,7 @@ class Account:
         direction = D(1) if p.side == "long" else D(-1)
         return direction * (price - p.entry) * p.quantity - FEE * (price + p.entry) * p.quantity
 
-    def step(self, signal: str, bid: D, ask: D, now: datetime) -> str | None:
+    def step(self, signal: str, bid: D, ask: D, now: datetime, stop_fraction: D = STOP) -> str | None:
         if not (ZERO < bid <= ask):
             return None
         day = now.astimezone(timezone.utc).date().isoformat()
@@ -92,7 +92,9 @@ class Account:
             return None
         long = signal == "buy"
         entry = ask if long else bid
-        stop = entry * (1 - STOP if long else 1 + STOP)
+        if not stop_fraction.is_finite() or not D("0.003") <= stop_fraction <= D("0.02"):
+            return None
+        stop = entry * (1 - stop_fraction if long else 1 + stop_fraction)
         # Risk includes both entry and estimated stop-exit fees.
         loss_per_unit = abs(entry - stop) + FEE * (entry + stop)
         leverage = D(self.leverage)
@@ -183,12 +185,12 @@ class LeveragedPaperEngine:
             accounts.append(Account(**r))
         return accounts
 
-    def step(self, signal: str, bid: D, ask: D, now: datetime) -> list[dict]:
+    def step(self, signal: str, bid: D, ask: D, now: datetime, stop_fraction: D = STOP) -> list[dict]:
         # Stage changes and publish them only after a successful durable commit.
         staged = deepcopy(self.accounts) if self.store is not None else self.accounts
         events = []
         for account in staged:
-            event = account.step(signal, bid, ask, now)
+            event = account.step(signal, bid, ask, now, stop_fraction)
             if event:
                 events.append({"leverage": account.leverage, "event": event})
         if self.store is not None:
@@ -204,7 +206,7 @@ class LeveragedPaperEngine:
             "persistence": "sqlite_checkpoint" if self.store else "in_memory",
             "history_retention_per_variant": 100,
             "risk_per_trade_pct": 0.5, "max_planned_risk_eur": 0.5,
-            "fee_per_side_pct_assumption": 0.26, "stop_distance_pct": 0.5,
+            "fee_per_side_pct_assumption": 0.26, "stop_distance_pct_range": [0.3, 2.0], "default_stop_distance_pct": 0.5,
             "daily_realized_loss_entry_limit_pct": 2, "cooldown_seconds": 60,
             "limitations": [
                 "No funding charges yet; checkpoint retains the latest 100 closed trades per account.",
