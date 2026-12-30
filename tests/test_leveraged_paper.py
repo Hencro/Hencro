@@ -59,3 +59,37 @@ def test_reverse_signal_closes_without_immediate_reentry():
     a.step("buy", D("49999"), D("50001"), NOW)
     assert a.step("sell", D("49999"), D("50001"), NOW + timedelta(seconds=1)) == "reverse_signal"
     assert a.position is None
+
+
+def test_checkpoint_restores_open_positions_and_closed_trades(tmp_path):
+    from hencro.services.paper_state_store import PaperStateStore
+
+    store = PaperStateStore(tmp_path / "paper.sqlite3")
+    first = LeveragedPaperEngine(store)
+    first.step("buy", D("49999"), D("50001"), NOW)
+    restored = LeveragedPaperEngine(store)
+    assert restored.accounts[0].position == first.accounts[0].position
+    assert restored.accounts[0].balance == D("100")
+    stop = restored.accounts[0].position.stop
+    restored.step("hold", stop, stop + D("1"), NOW + timedelta(seconds=1))
+    again = LeveragedPaperEngine(store)
+    assert again.accounts[0].position is None
+    assert abs(again.accounts[0].balance - D("99.5")) < D("0.000001")
+    assert again.accounts[0].total_trades == 1
+    assert len(again.accounts[0].trades) == 1
+
+
+def test_checkpoint_failure_never_publishes_uncommitted_trade(tmp_path, monkeypatch):
+    import pytest
+    from hencro.services.paper_state_store import PaperStateStore
+
+    store = PaperStateStore(tmp_path / "paper.sqlite3")
+    engine = LeveragedPaperEngine(store)
+
+    def fail(_):
+        raise OSError("disk unavailable")
+
+    monkeypatch.setattr(store, "save", fail)
+    with pytest.raises(OSError):
+        engine.step("buy", D("49999"), D("50001"), NOW)
+    assert all(a.position is None and a.balance == D("100") for a in engine.accounts)
