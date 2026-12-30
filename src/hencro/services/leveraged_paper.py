@@ -1,7 +1,10 @@
 """Independent, simulated BTC/EUR margin accounts. No broker integration."""
-from dataclasses import dataclass, field
+from copy import deepcopy
+from dataclasses import dataclass, field, asdict
 from datetime import datetime, timezone
 from decimal import Decimal as D
+
+from hencro.services.paper_state_store import PaperStateStore
 
 ZERO = D("0")
 INITIAL = D("100")
@@ -130,28 +133,82 @@ class Account:
 
 
 class LeveragedPaperEngine:
-    def __init__(self) -> None:
+    def __init__(self, store: PaperStateStore | None = None) -> None:
+        self.store = store
         self.accounts = [Account(n) for n in (2, 3, 5)]
+        if store is not None:
+            checkpoint = store.load()
+            if checkpoint is not None:
+                self.accounts = self._restore(checkpoint)
         self.bid: D | None = None
         self.ask: D | None = None
 
+    @staticmethod
+    def _checkpoint(accounts: list[Account]) -> dict:
+        records = []
+        for account in accounts:
+            record = asdict(account)
+            for name in ("balance", "day_start", "day_losses"):
+                record[name] = str(record[name])
+            record["last_close"] = account.last_close.isoformat() if account.last_close else None
+            if account.position is not None:
+                record["position"] = {
+                    key: str(value) for key, value in asdict(account.position).items()
+                }
+            records.append(record)
+        return {"version": 1, "accounts": records}
+
+    @staticmethod
+    def _restore(checkpoint: dict) -> list[Account]:
+        records = checkpoint["accounts"]
+        if [r["leverage"] for r in records] != [2, 3, 5]:
+            raise ValueError("Invalid paper account set")
+        accounts = []
+        for raw in records:
+            r = dict(raw)
+            for name in ("balance", "day_start", "day_losses"):
+                r[name] = D(r[name])
+                if not r[name].is_finite() or r[name] < ZERO:
+                    raise ValueError("Invalid paper balance")
+            r["last_close"] = datetime.fromisoformat(r["last_close"]) if r["last_close"] else None
+            if r["position"] is not None:
+                p = dict(r["position"])
+                if p["side"] not in {"long", "short"}:
+                    raise ValueError("Invalid paper position side")
+                for name in ("entry", "quantity", "margin", "stop", "target", "planned_loss"):
+                    p[name] = D(p[name])
+                    if not p[name].is_finite() or p[name] <= ZERO:
+                        raise ValueError("Invalid paper position")
+                r["position"] = Position(**p)
+            accounts.append(Account(**r))
+        return accounts
+
     def step(self, signal: str, bid: D, ask: D, now: datetime) -> list[dict]:
-        self.bid, self.ask = bid, ask
+        # Stage changes and publish them only after a successful durable commit.
+        staged = deepcopy(self.accounts) if self.store is not None else self.accounts
         events = []
-        for account in self.accounts:
+        for account in staged:
             event = account.step(signal, bid, ask, now)
             if event:
                 events.append({"leverage": account.leverage, "event": event})
+        if self.store is not None:
+            if events or any(a.day != b.day for a, b in zip(staged, self.accounts)):
+                self.store.save(self._checkpoint(staged))
+            self.accounts = staged
+        self.bid, self.ask = bid, ask
         return events
 
     def snapshot(self) -> dict:
         return {
             "paper_only": True, "starting_capital_per_variant_eur": 100,
+            "persistence": "sqlite_checkpoint" if self.store else "in_memory",
+            "history_retention_per_variant": 100,
             "risk_per_trade_pct": 0.5, "max_planned_risk_eur": 0.5,
             "fee_per_side_pct_assumption": 0.26, "stop_distance_pct": 0.5,
             "daily_realized_loss_entry_limit_pct": 2, "cooldown_seconds": 60,
             "limitations": [
-                "In-memory simulation; no persistence or funding charges yet.",
+                "No funding charges yet; checkpoint retains the latest 100 closed trades per account.",
+                "SQLite survives process restarts only if its filesystem is retained.",
                 "Stops execute at observed bid/ask; gaps can exceed planned risk.",
                 "Margin exhaustion is a simplified model, not exchange liquidation.",
                 "Equal risk sizing can produce equal notional across leverages.",
