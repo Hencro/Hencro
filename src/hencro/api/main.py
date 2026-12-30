@@ -21,6 +21,7 @@ from hencro.domain.models import (
     TradingMode,
 )
 from hencro.services.backtesting import SmaCrossStrategy, run_backtest
+from hencro.services.balanced_replay import replay_balanced
 from hencro.services.candle_store import CandleStore
 from hencro.services.paper_broker import simulate_order
 from hencro.services.paper_bot import evaluate_latest_candle
@@ -384,6 +385,20 @@ def tick_bot(request: BotTickRequest) -> dict:
     bot_state.simulated_orders += 1
     bot_state.last_message = f"Paper {signal.signal} order simulated for {signal.symbol}."
     return {"status": "simulated", "signal": signal.signal, "bot": bot_state.model_dump(), "order": result.model_dump(mode="json")}
+
+@app.post("/api/v1/backtests/balanced")
+def create_balanced_backtest(limit: int = 720, spread_bps: int = 5) -> dict:
+    """Replay stored completed one-minute candles without modifying live accounts."""
+    if not 31 <= limit <= 10000 or not 0 <= spread_bps <= 25:
+        raise HTTPException(422, "limit must be 31..10000; spread_bps must be 0..25.")
+    candles = candle_store.get("crypto:btc-eur", "1m", limit=limit)
+    now = datetime.now(timezone.utc)
+    candles = [c for c in candles if c.closed_at <= now]
+    try:
+        return replay_balanced(candles, spread_bps)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
 
 @app.post("/api/v1/backtests/sma")
 def create_sma_backtest(request: BacktestRequest) -> dict:
