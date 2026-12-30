@@ -20,7 +20,7 @@ class Position:
 
 @dataclass
 class PaperPortfolio:
-    starting_cash_eur: Decimal = D("10000")
+    starting_cash_eur: Decimal = D("100")
     fee_rate: Decimal = D("0.0026")  # Configurable demo assumption: 0.26% per fill.
     cash_eur: Decimal = field(init=False)
     positions: dict[str, Position] = field(default_factory=dict)
