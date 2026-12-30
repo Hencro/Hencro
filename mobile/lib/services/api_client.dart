@@ -59,6 +59,15 @@ class HencroApiClient {
     return jsonDecode(result.body) as Map<String, dynamic>;
   }
 
+  Future<Map<String, dynamic>> liveMarketStatus() async {
+    final result = await _client.get(_uri('/api/v1/market-data/live/status'))
+        .timeout(const Duration(seconds: 8));
+    if (result.statusCode != 200) {
+      throw Exception('Live-Marktdatenstatus nicht verfügbar.');
+    }
+    return jsonDecode(result.body) as Map<String, dynamic>;
+  }
+
   Future<Map<String, dynamic>> botStatus() async {
     final result = await _client.get(_uri('/api/v1/bot/status'))
         .timeout(const Duration(seconds: 12));
