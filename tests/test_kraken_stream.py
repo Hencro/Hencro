@@ -34,3 +34,24 @@ def test_balanced_strategy_blocks_wide_spread():
     signal, reason = strategy.evaluate(quote)
     assert signal == "hold"
     assert "spread" in reason.lower()
+
+
+def test_minute_indicators_and_gap_reset():
+    from datetime import timedelta
+
+    strategy = BalancedTickStrategy()
+    start = datetime(2026, 12, 31, 12, tzinfo=timezone.utc)
+    for i in range(31):
+        quote = make_quote(50000 + i * 10 + (30 if i % 2 else 0))
+        quote.observed_at = start + timedelta(minutes=i)
+        strategy.evaluate(quote)
+    assert len(strategy.bars) == 30
+    assert 0 <= strategy.indicators["rsi14"] <= 100
+    assert strategy.indicators["atr14_eur"] > 0
+    assert Decimal("0.003") <= strategy.stop_fraction <= Decimal("0.02")
+    quote = make_quote(50300)
+    quote.observed_at = start + timedelta(minutes=35)
+    signal, reason = strategy.evaluate(quote)
+    assert signal == "hold"
+    assert "Collecting" in reason
+    assert len(strategy.bars) == 0
