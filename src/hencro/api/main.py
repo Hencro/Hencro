@@ -84,7 +84,7 @@ _live_status: dict = {
     "connected": False,
     "last_quote": None,
     "last_decision": None,
-    "strategy": "balanced_ema_momentum",
+    "strategy": "balanced_ema_rsi_atr",
     "analysis": "each_quote",
     "paper_config": {
         "symbol": "BTC/EUR",
@@ -212,6 +212,7 @@ async def _on_live_quote(quote) -> None:
     if not bot_state.running or settings.mode is not TradingMode.AUTOMATIC:
         return
     signal, rationale = _live_strategy.evaluate(quote)
+    _live_status["indicators"] = dict(_live_strategy.indicators)
     _live_status["last_decision"] = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "signal": signal,
@@ -226,7 +227,8 @@ async def _on_live_quote(quote) -> None:
     # Protective exits run even when the signal is hold or the spread is wide.
     with _live_order_lock:
         try:
-            events = _leveraged_engine.step(signal, quote.bid, quote.ask, datetime.now(timezone.utc))
+            events = _leveraged_engine.step(signal, quote.bid, quote.ask, datetime.now(timezone.utc),
+                                            _live_strategy.stop_fraction)
         except Exception as exc:
             bot_state.running = False
             bot_state.last_message = "Paper checkpoint/engine failure: trading paused."
@@ -301,8 +303,7 @@ async def start_bot() -> BotRuntimeState:
     bot_state.running = True
     bot_state.interval = "tick"
     bot_state.next_check_at = None
-    _live_strategy.prices.clear()
-    _live_strategy.last_order_at = None
+    _live_strategy.reset()
     if _live_stream_task is None or _live_stream_task.done():
         _live_stream_stop = asyncio.Event()
         _live_stream_task = asyncio.create_task(_live_market_stream_loop())
