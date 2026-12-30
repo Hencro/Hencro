@@ -437,6 +437,14 @@ class _PaperBotCardState extends State<PaperBotCard> {
   double? livePrice;
   String liveDataStatus = 'Warte auf Kursdaten';
   String liveDecision = 'Noch keine Auswertung';
+  List<Map<String, dynamic>> leveragedVariants = [];
+  String persistence = 'unbekannt';
+  bool statusUnavailable = true;
+
+  String _euro(dynamic value) {
+    final parsed = double.tryParse(value?.toString() ?? '');
+    return parsed == null || !parsed.isFinite ? '—' : '${parsed.toStringAsFixed(2)} €';
+  }
 
   String _formatTime(dynamic value) {
     if (value == null) return 'Noch keine';
@@ -462,14 +470,18 @@ class _PaperBotCardState extends State<PaperBotCard> {
       final live = await api.liveMarketStatus();
       final quote = live['last_quote'] as Map<String, dynamic>?;
       final decision = live['last_decision'] as Map<String, dynamic>?;
+      final leveraged = live['leveraged_paper'] as Map<String, dynamic>?;
       if (!mounted) return;
       setState(() {
         running = data['running'] == true;
         lastSignal = decision?['signal']?.toString() ?? data['last_signal']?.toString() ?? 'hold';
-        livePrice = (quote?['last'] as num?)?.toDouble();
+        statusUnavailable = false;
+        livePrice = double.tryParse(quote?['last']?.toString() ?? '');
+        leveragedVariants = (leveraged?['variants'] as List? ?? []).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        persistence = leveraged?['persistence']?.toString() ?? 'unbekannt';
         liveDataStatus = quote == null
             ? 'Warte auf Kraken-WebSocket'
-            : (quote['status']?.toString() ?? 'unbekannt').toUpperCase();
+            : live['connected'] != true ? 'NICHT AKTUELL' : (quote['status']?.toString() ?? 'unbekannt').toUpperCase();
         liveDecision = decision?['rationale']?.toString() ?? 'Noch keine Tick-Auswertung';
         orders = (data['simulated_orders'] as num?)?.toInt() ?? 0;
         lastCheckAt = DateTime.tryParse(data['last_check_at']?.toString() ?? '');
@@ -478,7 +490,11 @@ class _PaperBotCardState extends State<PaperBotCard> {
         status = data['last_message']?.toString() ?? 'Status geladen.';
       });
     } catch (e) {
-      if (mounted) setState(() => status = e.toString().replaceFirst('Exception: ', ''));
+      if (mounted) setState(() {
+        statusUnavailable = true;
+        liveDataStatus = 'NICHT VERFÜGBAR';
+        status = e.toString().replaceFirst('Exception: ', '');
+      });
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -521,31 +537,6 @@ class _PaperBotCardState extends State<PaperBotCard> {
     }
   }
 
-  Future<void> _tick() async {
-    if (!api.isConfigured || busy || !running) return;
-    setState(() => busy = true);
-    try {
-      await api.syncKraken(interval: '1h', limit: 500);
-      final result = await api.tickBot();
-      final bot = Map<String, dynamic>.from(result['bot'] as Map? ?? {});
-      if (!mounted) return;
-      setState(() {
-        lastSignal = result['signal']?.toString() ?? bot['last_signal']?.toString() ?? 'hold';
-        orders = (bot['simulated_orders'] as num?)?.toInt() ?? orders;
-        lastCheckAt = DateTime.tryParse(bot['last_check_at']?.toString() ?? '');
-        nextCheckAt = DateTime.tryParse(bot['next_check_at']?.toString() ?? '');
-        activity = (bot['activity'] as List? ?? []).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList().reversed.take(5).toList();
-        status = result['status'] == 'simulated'
-            ? 'Paper-Order simuliert: ${result['signal']}.'
-            : bot['last_message']?.toString() ?? 'Auswertung abgeschlossen.';
-      });
-    } catch (e) {
-      if (mounted) setState(() => status = e.toString().replaceFirst('Exception: ', ''));
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
-  }
-
   @override
   void dispose() {
     refreshTimer?.cancel();
@@ -566,12 +557,12 @@ class _PaperBotCardState extends State<PaperBotCard> {
             color: (running ? green : muted).withValues(alpha: .13),
             borderRadius: BorderRadius.circular(20),
           ),
-          child: Text(running ? 'GESTARTET' : 'GESTOPPT',
+          child: Text(statusUnavailable ? 'UNBEKANNT' : running ? 'GESTARTET' : 'GESTOPPT',
               style: TextStyle(color: running ? green : muted, fontSize: 9, fontWeight: FontWeight.w800)),
         ),
       ]),
       const SizedBox(height: 8),
-      const Text('BTC/EUR · Kraken-Tickstream · Paper Trading · 2x / 3x / 5x in Entwicklung',
+      const Text('BTC/EUR · Kraken-Tickstream · Nur Paper Trading',
           style: TextStyle(color: muted, fontSize: 11)),
       const SizedBox(height: 6),
       Text('Kurs: ${livePrice == null ? '—' : livePrice!.toStringAsFixed(2) + ' €'} · Daten: $liveDataStatus',
@@ -585,7 +576,22 @@ class _PaperBotCardState extends State<PaperBotCard> {
       Text(status, style: const TextStyle(color: muted, fontSize: 11)),
       const SizedBox(height: 8),
       Text('Letzte Prüfung: ${_formatTime(lastCheckAt?.toIso8601String())}', style: const TextStyle(color: muted, fontSize: 10)),
-      Text('Nächste Prüfung: ${_formatTime(nextCheckAt?.toIso8601String())}', style: const TextStyle(color: muted, fontSize: 10)),
+      const SizedBox(height: 10),
+      const Text('HEBEL-VERGLEICH · VIRTUELLE KONTEN', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 11)),
+      if (leveragedVariants.isEmpty)
+        const Text('Keine Hebel-Kontodaten vom Backend verfügbar.', style: TextStyle(color: muted, fontSize: 11)),
+      if (statusUnavailable && leveragedVariants.isNotEmpty)
+        const Text('Letzter bekannter Stand – nicht aktuell.', style: TextStyle(color: muted, fontSize: 11)),
+      ...leveragedVariants.map((variant) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 5),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('${variant['leverage']}x · Kontostand ${_euro(variant['balance_eur'])}', style: const TextStyle(fontWeight: FontWeight.w600)),
+          Text('Bewertung: ${_euro(variant['equity_eur'])} · Trades: ${variant['closed_trades'] ?? 0}', style: const TextStyle(color: muted, fontSize: 11)),
+          if (variant['position'] is Map)
+            Text('Position: ${variant['position']['side']} · Stop: ${_euro(variant['position']['stop'])} · Ziel: ${_euro(variant['position']['target'])}', style: const TextStyle(color: muted, fontSize: 10)),
+        ]),
+      )),
+      Text('Speicherung: $persistence', style: const TextStyle(color: muted, fontSize: 10)),
       if (activity.isNotEmpty) ...[
         const SizedBox(height: 8),
         const Text('LETZTE AKTIVITÄTEN', style: TextStyle(color: muted, fontSize: 9, letterSpacing: 1, fontWeight: FontWeight.w700)),
@@ -605,10 +611,6 @@ class _PaperBotCardState extends State<PaperBotCard> {
           child: const Text('Bot starten'),
         ),
         OutlinedButton(
-          onPressed: busy || !api.isConfigured || !running ? null : _tick,
-          child: const Text('Jetzt auswerten'),
-        ),
-        OutlinedButton(
           onPressed: busy || !api.isConfigured || !running ? null : _stop,
           child: const Text('Stoppen'),
         ),
@@ -618,7 +620,7 @@ class _PaperBotCardState extends State<PaperBotCard> {
         child: LinearProgressIndicator(),
       ),
       const SizedBox(height: 5),
-      const Text('Live-Tick-Auswertung, solange der Server verbunden ist. Der kostenlose Render-Server kann bei Inaktivität schlafen. Hebelvarianten werden erst nach vollständiger Simulation aktiviert. Nur Paper-Trading; keine echten Orders.',
+      const Text('Live-Tick-Auswertung, solange der Server verbunden ist. Der kostenlose Render-Server kann bei Inaktivität schlafen. Bei einem Stopp werden auch simulierte Schutzorders nicht mehr ausgewertet. Nur Paper-Trading; keine echten Orders.',
           style: TextStyle(color: muted, fontSize: 10)),
     ]),
   );
