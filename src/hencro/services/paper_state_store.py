@@ -14,6 +14,24 @@ class PaperStateStore:
                     payload TEXT NOT NULL
                 )
             """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS paper_run_intent (
+                    id INTEGER PRIMARY KEY CHECK(id = 1),
+                    enabled INTEGER NOT NULL CHECK(enabled IN (0, 1))
+                )
+            """)
+
+    def should_resume(self) -> bool:
+        with sqlite3.connect(self.path, timeout=5) as conn:
+            row = conn.execute("SELECT enabled FROM paper_run_intent WHERE id=1").fetchone()
+        return row is not None and row[0] == 1
+
+    def set_run_intent(self, enabled: bool) -> None:
+        with sqlite3.connect(self.path, timeout=5) as conn:
+            conn.execute("""
+                INSERT INTO paper_run_intent(id, enabled) VALUES(1, ?)
+                ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled
+            """, (int(enabled),))
 
     def load(self) -> dict | None:
         with sqlite3.connect(self.path, timeout=5) as conn:
