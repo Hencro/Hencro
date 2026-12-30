@@ -28,6 +28,7 @@ from hencro.services.kraken_market_data import KrakenMarketDataError, fetch_krak
 from hencro.services.kraken_stream import BalancedTickStrategy, stream_kraken_btc_eur
 from hencro.services.portfolio import PaperPortfolio
 from hencro.services.leveraged_paper import LeveragedPaperEngine
+from hencro.services.paper_state_store import PaperStateStore
 from hencro.services.risk import evaluate_order
 
 BOT_INTERVAL = timedelta(hours=1)
@@ -78,7 +79,7 @@ _live_stream_task: asyncio.Task | None = None
 _live_stream_stop = asyncio.Event()
 _live_strategy = BalancedTickStrategy()
 _live_order_lock = threading.Lock()
-_leveraged_engine = LeveragedPaperEngine()
+_leveraged_engine = LeveragedPaperEngine(PaperStateStore(os.getenv("HENCRO_PAPER_DB", "hencro_paper.sqlite3")))
 _live_status: dict = {
     "connected": False,
     "last_quote": None,
@@ -185,7 +186,14 @@ def get_bot_status() -> BotRuntimeState:
 
 @app.get("/api/v1/market-data/live/status")
 def get_live_market_status() -> dict:
-    return {**_live_status, "running": bot_state.running, "paper_only": True,
+    status = dict(_live_status)
+    quote = status.get("last_quote")
+    age = None
+    if quote:
+        age = (datetime.now(timezone.utc) - datetime.fromisoformat(quote["received_at"])).total_seconds()
+    status["quote_age_seconds"] = age
+    status["connected"] = bool(status["connected"] and age is not None and 0 <= age <= 15)
+    return {**status, "running": bot_state.running, "paper_only": True,
             "leveraged_paper": get_leveraged_paper()}
 
 
@@ -217,7 +225,15 @@ async def _on_live_quote(quote) -> None:
         return
     # Protective exits run even when the signal is hold or the spread is wide.
     with _live_order_lock:
-        events = _leveraged_engine.step(signal, quote.bid, quote.ask, datetime.now(timezone.utc))
+        try:
+            events = _leveraged_engine.step(signal, quote.bid, quote.ask, datetime.now(timezone.utc))
+        except Exception as exc:
+            bot_state.running = False
+            bot_state.last_message = "Paper checkpoint/engine failure: trading paused."
+            _live_status["last_error"] = f"{type(exc).__name__}: {exc}"
+            _record_bot_activity("error", bot_state.last_message)
+            _live_stream_stop.set()
+            return
         for event in events:
             message = f"Paper {event['leverage']}x: {event['event']}"
             _record_bot_activity("leveraged_paper", message, signal)
