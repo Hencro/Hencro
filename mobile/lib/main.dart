@@ -54,7 +54,7 @@ class DashboardScreen extends StatefulWidget {
 }
 
 class _DashboardScreenState extends State<DashboardScreen> {
-  double cash = 10000;
+  double cash = 100;
   final Map<String, double> holdings = {};
   final List<Trade> trades = [];
   int tab = 0;
@@ -267,7 +267,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     Container(padding: const EdgeInsets.all(15), decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(16)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       const Text('Paper-Konto', style: TextStyle(fontWeight: FontWeight.w700)),
       const SizedBox(height: 7),
-      const Text('Startkapital: 10.000,00 €\nGebühr pro Order: 0,1 %\nKurse: feste Beispieldaten', style: TextStyle(color: muted, height: 1.6)),
+      const Text('Startkapital: 100,00 €\nGebühr pro Order: 0,1 %\nKurse: feste Beispieldaten', style: TextStyle(color: muted, height: 1.6)),
       const SizedBox(height: 10),
       OutlinedButton.icon(onPressed: resetAccount, icon: const Icon(Icons.restart_alt), label: const Text('Paper-Konto zurücksetzen')),
     ])),
@@ -278,10 +278,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Future<void> resetAccount() async {
     final yes = await showDialog<bool>(context: context, builder: (c) => AlertDialog(
       backgroundColor: panel, title: const Text('Paper-Konto zurücksetzen?'),
-      content: const Text('Positionen und Aktivitäten werden gelöscht. Guthaben wird auf 10.000 € gesetzt.'),
+      content: const Text('Positionen und Aktivitäten werden gelöscht. Guthaben wird auf 100 € gesetzt.'),
       actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Abbrechen')), FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Zurücksetzen'))],
     ));
-    if (yes == true) setState(() { cash = 10000; holdings.clear(); trades.clear(); });
+    if (yes == true) setState(() { cash = 100; holdings.clear(); trades.clear(); });
   }
 
   Widget assetTile(Asset a, bool actions) {
