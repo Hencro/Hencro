@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'services/api_client.dart';
 
@@ -431,6 +433,10 @@ class _PaperBotCardState extends State<PaperBotCard> {
   DateTime? lastCheckAt;
   DateTime? nextCheckAt;
   List<Map<String, dynamic>> activity = [];
+  Timer? refreshTimer;
+  double? livePrice;
+  String liveDataStatus = 'Warte auf Kursdaten';
+  String liveDecision = 'Noch keine Auswertung';
 
   String _formatTime(dynamic value) {
     if (value == null) return 'Noch keine';
@@ -442,7 +448,10 @@ class _PaperBotCardState extends State<PaperBotCard> {
   @override
   void initState() {
     super.initState();
-    if (api.isConfigured) _loadStatus();
+    if (api.isConfigured) {
+      _loadStatus();
+      refreshTimer = Timer.periodic(const Duration(seconds: 3), (_) => _loadStatus());
+    }
   }
 
   Future<void> _loadStatus() async {
@@ -450,10 +459,18 @@ class _PaperBotCardState extends State<PaperBotCard> {
     setState(() => busy = true);
     try {
       final data = await api.botStatus();
+      final live = await api.liveMarketStatus();
+      final quote = live['last_quote'] as Map<String, dynamic>?;
+      final decision = live['last_decision'] as Map<String, dynamic>?;
       if (!mounted) return;
       setState(() {
         running = data['running'] == true;
-        lastSignal = data['last_signal']?.toString() ?? 'hold';
+        lastSignal = decision?['signal']?.toString() ?? data['last_signal']?.toString() ?? 'hold';
+        livePrice = (quote?['last'] as num?)?.toDouble();
+        liveDataStatus = quote == null
+            ? 'Warte auf Kraken-WebSocket'
+            : (quote['status']?.toString() ?? 'unbekannt').toUpperCase();
+        liveDecision = decision?['rationale']?.toString() ?? 'Noch keine Tick-Auswertung';
         orders = (data['simulated_orders'] as num?)?.toInt() ?? 0;
         lastCheckAt = DateTime.tryParse(data['last_check_at']?.toString() ?? '');
         nextCheckAt = DateTime.tryParse(data['next_check_at']?.toString() ?? '');
@@ -531,6 +548,7 @@ class _PaperBotCardState extends State<PaperBotCard> {
 
   @override
   void dispose() {
+    refreshTimer?.cancel();
     api.close();
     super.dispose();
   }
@@ -553,8 +571,13 @@ class _PaperBotCardState extends State<PaperBotCard> {
         ),
       ]),
       const SizedBox(height: 8),
-      const Text('Strategie: SMA 5/20 · 50 € je Signal · nur simulierte Orders.',
+      const Text('BTC/EUR · Kraken-Tickstream · Paper Trading · 2x / 3x / 5x in Entwicklung',
           style: TextStyle(color: muted, fontSize: 11)),
+      const SizedBox(height: 6),
+      Text('Kurs: ${livePrice == null ? '—' : livePrice!.toStringAsFixed(2) + ' €'} · Daten: $liveDataStatus',
+          style: const TextStyle(color: muted, fontSize: 11)),
+      Text('Tick-Signal: ${lastSignal.toUpperCase()} · $liveDecision',
+          style: const TextStyle(color: muted, fontSize: 10)),
       const SizedBox(height: 8),
       Text('Letztes Signal: ${lastSignal.toUpperCase()} · Paper-Orders: $orders',
           style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
@@ -595,7 +618,7 @@ class _PaperBotCardState extends State<PaperBotCard> {
         child: LinearProgressIndicator(),
       ),
       const SizedBox(height: 5),
-      const Text('Automatische Stundenprüfung, solange der Server aktiv ist. Der kostenlose Render-Server kann bei Inaktivität schlafen. Nur Paper-Trading; keine echten Orders.',
+      const Text('Live-Tick-Auswertung, solange der Server verbunden ist. Der kostenlose Render-Server kann bei Inaktivität schlafen. Hebelvarianten werden erst nach vollständiger Simulation aktiviert. Nur Paper-Trading; keine echten Orders.',
           style: TextStyle(color: muted, fontSize: 10)),
     ]),
   );
