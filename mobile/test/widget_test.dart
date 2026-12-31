@@ -3,6 +3,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hencro_mobile/main.dart';
 
 void main() {
+  testWidgets('dashboard sections fit a narrow phone', (tester) async {
+    tester.view.physicalSize = const Size(320, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(const HencroApp());
+    await tester.scrollUntilVisible(find.text('SCHNELLSTART'), 120, scrollable: find.byType(Scrollable).first);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('dashboard renders HENCRO paper trading overview', (tester) async {
     tester.view.physicalSize = const Size(430, 1100);
     tester.view.devicePixelRatio = 1;
@@ -11,9 +21,12 @@ void main() {
 
     await tester.pumpWidget(const HencroApp());
     expect(find.text('HENCRO'), findsOneWidget);
-    expect(find.text('PORTFOLIO-WERT'), findsOneWidget);
+    expect(find.text('SERVER-PAPER-TRADING'), findsOneWidget);
+    expect(find.text('LOKALER DEMO-PORTFOLIO-WERT'), findsOneWidget);
     expect(find.text('PAPER'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('SCHNELLSTART'), 150, scrollable: find.byType(Scrollable).first);
     expect(find.text('SCHNELLSTART'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('markets tab shows demo instruments and buy actions', (tester) async {
