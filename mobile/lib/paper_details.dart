@@ -32,6 +32,9 @@ String paperMessage(dynamic value) {
     'Paper bot stopped.': 'Paper-Bot gestoppt.',
     'Bot is stopped.': 'Bot ist gestoppt.',
     'Paper bot resumed after process restart.': 'Paper-Bot nach Serverneustart fortgesetzt.',
+    'Waiting for enough completed market candles. No order was placed.': 'Warte auf ausreichend abgeschlossene Marktkerzen.',
+    'Buy signal ignored because a paper position already exists.': 'Kaufsignal ignoriert: Es besteht bereits eine virtuelle Position.',
+    'Sell signal ignored because there is no paper position.': 'Verkaufssignal ignoriert: Keine virtuelle Position vorhanden.',
     'Strategy signal: hold. No order was placed.': 'Signal: Abwarten. Keine Order ausgeführt.',
     'No last-trade price in quote.': 'Kein letzter Handelspreis verfügbar.',
     'Missing bid/ask.': 'Geld- oder Briefkurs fehlt.',
@@ -136,6 +139,8 @@ class PaperAccountCard extends StatelessWidget {
           const Text('Realisierter Kontoverlauf · letzte Abschlüsse', style: TextStyle(color: _muted, fontSize: 10)),
           SizedBox(height: 48, width: double.infinity, child: CustomPaint(painter: _BalancePainter(history))),
         ] else const Text('Verlauf erscheint nach mindestens zwei Abschlüssen.', style: TextStyle(color: _muted, fontSize: 10)),
+        if (account['diagnostics'] is Map)
+          PaperDiagnostics(data: Map<String, dynamic>.from(account['diagnostics'] as Map)),
         const SizedBox(height: 8),
         if (position is Map) ...[
           Text('Offene Position: ${position['side'] == 'long' ? 'LONG' : 'SHORT'}', style: const TextStyle(fontWeight: FontWeight.w600)),
@@ -206,6 +211,40 @@ class PaperTradeHistory extends StatelessWidget {
           ]),
         );
       }),
+    ]);
+  }
+}
+
+
+class PaperDiagnostics extends StatelessWidget {
+  const PaperDiagnostics({super.key, required this.data});
+  final Map<String, dynamic> data;
+  @override
+  Widget build(BuildContext context) {
+    final risk = data['daily_risk'] as Map? ?? {};
+    final limit = paperNumber(risk['limit_eur']);
+    final used = paperNumber(risk['used_eur']);
+    final blocked = risk['entry_blocked'] == true;
+    final reasons = data['exit_reasons'] as Map? ?? {};
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const Divider(),
+      Text(blocked ? 'Tagesverlustlimit erreicht · keine neuen Einstiege' : 'Tägliches Verlustbudget (UTC)',
+        style: TextStyle(fontWeight: FontWeight.w700, color: blocked ? Colors.orangeAccent : _muted)),
+      Text('Verbraucht: ${paperFormat(used, suffix: ' €')} / ${paperFormat(limit, suffix: ' €')} · Rest: ${paperFormat(risk['remaining_eur'], suffix: ' €')}'),
+      if (limit != null && used != null && limit > 0) ...[
+        const SizedBox(height: 5),
+        LinearProgressIndicator(value: (used / limit).clamp(0.0, 1.0).toDouble(), color: blocked ? Colors.orangeAccent : _green),
+      ],
+      const Text('Limit gilt für neue Einstiege. Kurslücken können größere Verluste verursachen.', style: TextStyle(color: _muted, fontSize: 10)),
+      const SizedBox(height: 8),
+      Text('STATISTIK · ${data['sample_trades'] ?? 0} gespeicherte Abschlüsse', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 11)),
+      Text('Gewinnquote: ${paperFormat(data['win_rate_pct'], suffix: ' %')} · Gewinne: ${data['wins'] ?? 0} · Verluste: ${data['losses'] ?? 0}'),
+      Text('Ø Nettoergebnis: ${paperFormat(data['average_net_pnl_eur'], suffix: ' €')}'),
+      Text('Ø Gewinn: ${paperFormat(data['average_win_eur'], suffix: ' €')} · Ø Verlust: ${paperFormat(data['average_loss_eur'], suffix: ' €')}'),
+      Text('Bekannte Gebühren: ${paperFormat(data['known_fees_eur'], suffix: ' €')} (${data['fee_records'] ?? 0} Abschlüsse)'),
+      Text('Netto-Profitfaktor: ${paperFormat(data['net_profit_factor'])}'),
+      if (reasons.isNotEmpty)
+        Text('Ausstiegsgründe: ${reasons.entries.map((e) => '${paperReason(e.key)}: ${e.value}').join(' · ')}', style: const TextStyle(color: _muted, fontSize: 11)),
     ]);
   }
 }

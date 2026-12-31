@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'services/api_client.dart';
 import 'paper_details.dart';
 import 'owner_login.dart';
+import 'strategy_comparison.dart';
 
 void main() => runApp(const HencroApp());
 
@@ -73,14 +74,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   bool loadingServer = false;
   String? serverError;
   Map<String, dynamic>? serverBot;
-  Map<String, dynamic>? serverPortfolio;
   List<Map<String, dynamic>> serverVariants = [];
   bool serverPricesFresh = false;
-
-  String serverMoney(dynamic value) {
-    final n = double.tryParse(value?.toString() ?? '');
-    return n == null || !n.isFinite ? '—' : money(n);
-  }
 
   Future<void> _refreshServer() async {
     if (!marketApi.isConfigured || loadingServer || !mounted) return;
@@ -89,14 +84,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
       final results = await Future.wait([
         marketApi.botStatus(),
         marketApi.liveMarketStatus(),
-        marketApi.paperPortfolio(),
       ]);
       if (!mounted) return;
       final leveraged = results[1]['leveraged_paper'];
       setState(() {
         serverBot = results[0];
         serverPricesFresh = results[1]['connected'] == true && (results[1]['last_quote'] as Map?)?['status'] == 'live';
-        serverPortfolio = results[2];
         serverVariants = ((leveraged is Map ? leveraged['variants'] : null) as List? ?? [])
             .whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
         serverError = null;
@@ -131,10 +124,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         Text('Bot: ${serverBot!['running'] == true ? 'GESTARTET' : 'GESTOPPT'}', style: const TextStyle(color: muted)),
       if (serverVariants.isNotEmpty)
         ...serverVariants.map((v) => PaperAccountCard(account: v, fresh: serverError == null && serverPricesFresh))
-      else if (serverPortfolio != null) ...[
-        Text('Serverguthaben: ${serverMoney(serverPortfolio!['cash_eur'])}', style: const TextStyle(fontWeight: FontWeight.w600)),
-        Text('Realisierter Gewinn/Verlust: ${serverMoney(serverPortfolio!['realized_pnl_eur'])} · Gebühren: ${serverMoney(serverPortfolio!['fees_paid_eur'])}', style: const TextStyle(color: muted, fontSize: 11)),
-      ],
+      else
+        const Text('Keine Hebel-Kontodaten verfügbar. Es wird kein Ersatzguthaben angezeigt.', style: TextStyle(color: muted)),
       TextButton(onPressed: _refreshServer, child: const Text('Serverstatus aktualisieren')),
     ]),
   );
@@ -280,26 +271,23 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget dashboard() => ListView(padding: const EdgeInsets.fromLTRB(20, 14, 20, 28), children: [
     header(), const SizedBox(height: 20),
     serverOverview(), const SizedBox(height: 22),
-    const Text('LOKALER DEMO-PORTFOLIO-WERT', style: TextStyle(color: muted, fontSize: 11, letterSpacing: 1.4)),
-    const SizedBox(height: 7),
-    Text(money(totalValue), style: const TextStyle(fontSize: 34, fontWeight: FontWeight.w700)),
-    Text('Virtuelles Guthaben · ' + trades.length.toString() + ' ausgeführte Trades', style: const TextStyle(color: muted, fontSize: 12)),
-    const SizedBox(height: 18),
-    Row(children: [metric('Cash', money(cash), Icons.account_balance_wallet_outlined), const SizedBox(width: 10), metric('Investiert', money(invested), Icons.pie_chart_outline)]),
-    const SizedBox(height: 22), section('LOKALES DEMO-PORTFOLIO', 'Nur manuelle Orders'),
-    const SizedBox(height: 10),
-    if (holdings.isEmpty) empty('Noch keine Positionen', 'Gehe zu Märkte und führe deinen ersten Testkauf aus.', Icons.wallet_outlined)
-    else ...holdings.entries.map((e) => holding(assets.firstWhere((a) => a.symbol == e.key), e.value)),
-    const SizedBox(height: 22), section('SCHNELLSTART', 'Virtuelle Orders'),
-    const SizedBox(height: 10), ...assets.take(3).map((a) => assetTile(a, true)),
-    TextButton.icon(onPressed: () => setState(() => tab = 1), icon: const Icon(Icons.arrow_forward), label: const Text('Alle Märkte ansehen')),
-    const Text('Feste Beispieldaten · Keine Live-Kurse oder echten Orders', textAlign: TextAlign.center, style: TextStyle(color: muted, fontSize: 10)),
+    if (!marketApi.isConfigured)
+      const Text('Kein Server konfiguriert. Manuelle Demo-Käufe findest du unter Märkte.', style: TextStyle(color: muted)),
+    const Text('Die drei Hebelkonten sind voneinander unabhängige Testkonten. Ihre Guthaben sind nicht ein gemeinsames Anlagekapital.', style: TextStyle(color: muted, fontSize: 11)),
+    if (marketApi.isConfigured) const StrategyComparisonCard(),
+    TextButton.icon(onPressed: () => setState(() => tab = 2), icon: const Icon(Icons.receipt_long), label: const Text('Handelshistorie ansehen')),
+    TextButton.icon(onPressed: () => setState(() => tab = 3), icon: const Icon(Icons.settings), label: const Text('Bot-Einstellungen')),
+    TextButton.icon(onPressed: () => setState(() => tab = 1), icon: const Icon(Icons.arrow_forward), label: const Text('Manuelles Demo-Konto unter Märkte')),
   ]);
 
   Widget markets() => ListView(padding: const EdgeInsets.fromLTRB(20, 14, 20, 28), children: [
     header(), const SizedBox(height: 25),
     const Text('Märkte', style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold)),
     const Text('BTC/EUR von Kraken · übrige Kurse sind weiterhin Demo-Werte.', style: TextStyle(color: muted)),
+    const SizedBox(height: 12),
+    section('MANUELLES DEMO-KONTO', 'Unabhängig vom Serverbot'),
+    Text('Lokaler Kontowert: ${money(totalValue)} · Guthaben: ${money(cash)}', style: const TextStyle(color: muted)),
+    if (holdings.isNotEmpty) ...holdings.entries.map((e) => holding(assets.firstWhere((a) => a.symbol == e.key), e.value)),
     const SizedBox(height: 15),
     Container(padding: const EdgeInsets.all(14), decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(15)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
@@ -363,8 +351,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     Container(padding: const EdgeInsets.all(15), decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(16)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       const Text('Handelsmodus', style: TextStyle(fontWeight: FontWeight.w700)), const SizedBox(height: 8),
       Wrap(spacing: 8, runSpacing: 8, children: [
-        ChoiceChip(label: const Text('Assisted'), selected: !automatic, onSelected: (_) => setState(() => automatic = false)),
-        ChoiceChip(label: const Text('Automatic'), selected: automatic, onSelected: (_) => setState(() => automatic = true)),
+        ChoiceChip(label: const Text('Unterstützt'), selected: !automatic, onSelected: (_) => setState(() => automatic = false)),
+        ChoiceChip(label: const Text('Automatisch'), selected: automatic, onSelected: (_) => setState(() => automatic = true)),
       ]),
       const SizedBox(height: 8),
       Text(automatic ? 'Lokale Demo-Auswahl. Der Serverbot wird separat oben gesteuert.' : 'Lokale Demo-Orders sind unabhängig vom Serverbot.', style: const TextStyle(color: muted, fontSize: 12)),
@@ -671,15 +659,15 @@ class _PaperBotCardState extends State<PaperBotCard> {
         ),
       ]),
       const SizedBox(height: 8),
-      const Text('BTC/EUR · Kraken-Tickstream · Nur Paper Trading',
+      const Text('BTC/EUR · Kraken-Live-Kurse · Nur virtueller Handel',
           style: TextStyle(color: muted, fontSize: 11)),
       const SizedBox(height: 6),
-      Text('Kurs: ${livePrice == null ? '—' : paperFormat(livePrice, suffix: ' €')} · Daten: $liveDataStatus',
+      Text('Kurs: ${livePrice == null ? '—' : paperFormat(livePrice, suffix: ' €')} · Daten: ${liveDataStatus == 'LIVE' ? 'AKTUELL' : liveDataStatus}',
           style: const TextStyle(color: muted, fontSize: 11)),
       Text('Tick-Signal: ${paperSignal(lastSignal)} · $liveDecision',
           style: const TextStyle(color: muted, fontSize: 10)),
       const SizedBox(height: 8),
-      Text('Letztes Signal: ${paperSignal(lastSignal)} · Paper-Orders: $orders',
+      Text('Letztes Signal: ${paperSignal(lastSignal)} · Simulierte Ausführungen: $orders',
           style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
       const SizedBox(height: 6),
       Text(status, style: const TextStyle(color: muted, fontSize: 11)),

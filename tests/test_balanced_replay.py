@@ -44,3 +44,16 @@ def test_replay_rejects_duplicate_or_insufficient_data():
         replay_balanced([candles[0]] + candles)
     with pytest.raises(ValueError):
         replay_balanced(candles, spread_bps=26)
+
+
+def test_cost_filter_comparison_is_deterministic_and_does_not_change_baseline():
+    from hencro.services.balanced_replay import compare_cost_filter, cost_filter_allows_entry
+    candles = make_candles()
+    result = compare_cost_filter(candles)
+    assert result == compare_cost_filter(candles)
+    assert result["baseline"] == replay_balanced(candles)
+    assert result["candidate"]["strategy_variant"] == "experimental_cost_filter"
+    assert result["candidate"]["candles"] == result["baseline"]["candles"]
+    assert cost_filter_allows_entry(0.0006, 5) is False
+    assert cost_filter_allows_entry(0.005, 5) is True
+    assert cost_filter_allows_entry(None, 5) is False
