@@ -39,8 +39,21 @@ BOT_INTERVAL = timedelta(hours=1)
 async def lifespan(_: FastAPI):
     task = asyncio.create_task(_bot_scheduler_loop())
     try:
+        if _auto_resume_enabled and _paper_store.should_resume():
+            settings.mode = TradingMode.AUTOMATIC
+            await start_bot()
+            _record_bot_activity("resumed", "Paper bot resumed after process restart.")
         yield
     finally:
+        bot_state.running = False
+        _live_stream_stop.set()
+        if (_live_stream_task is not None and not _live_stream_task.done()
+                and _live_stream_task.get_loop() is asyncio.get_running_loop()):
+            _live_stream_task.cancel()
+            try:
+                await _live_stream_task
+            except asyncio.CancelledError:
+                pass
         task.cancel()
         try:
             await task
@@ -80,7 +93,9 @@ _live_stream_task: asyncio.Task | None = None
 _live_stream_stop = asyncio.Event()
 _live_strategy = BalancedTickStrategy()
 _live_order_lock = threading.Lock()
-_leveraged_engine = LeveragedPaperEngine(PaperStateStore(os.getenv("HENCRO_PAPER_DB", "hencro_paper.sqlite3")))
+_paper_store = PaperStateStore(os.getenv("HENCRO_PAPER_DB", "hencro_paper.sqlite3"))
+_auto_resume_enabled = os.getenv("HENCRO_PAPER_AUTO_RESUME", "false").strip().lower() == "true"
+_leveraged_engine = LeveragedPaperEngine(_paper_store)
 _live_status: dict = {
     "connected": False,
     "last_quote": None,
@@ -119,6 +134,8 @@ def set_mode(
         raise HTTPException(422, "Provide mode as a query parameter or JSON string.")
     if settings.environment is Environment.LIVE:
         raise HTTPException(403, "Live mode changes require the protected live-trading workflow.")
+    if selected_mode is not TradingMode.AUTOMATIC and _auto_resume_enabled:
+        _paper_store.set_run_intent(False)
     settings.mode = selected_mode
     return settings
 
@@ -195,6 +212,7 @@ def get_live_market_status() -> dict:
     status["quote_age_seconds"] = age
     status["connected"] = bool(status["connected"] and age is not None and 0 <= age <= 15)
     return {**status, "running": bot_state.running, "paper_only": True,
+            "auto_resume_enabled": _auto_resume_enabled,
             "leveraged_paper": get_leveraged_paper()}
 
 
@@ -236,6 +254,11 @@ async def _on_live_quote(quote) -> None:
             _live_status["last_error"] = f"{type(exc).__name__}: {exc}"
             _record_bot_activity("error", bot_state.last_message)
             _live_stream_stop.set()
+            if _auto_resume_enabled:
+                try:
+                    _paper_store.set_run_intent(False)
+                except Exception:
+                    _record_bot_activity("error", "Could not disarm stored restart intent; inspect database before restarting.")
             return
         for event in events:
             message = f"Paper {event['leverage']}x: {event['event']}"
@@ -299,8 +322,17 @@ async def start_bot() -> BotRuntimeState:
         raise HTTPException(403, "The bot is restricted to paper trading.")
     if settings.mode is not TradingMode.AUTOMATIC:
         raise HTTPException(409, "Select automatic mode before starting the paper bot.")
+    if _auto_resume_enabled:
+        _paper_store.set_run_intent(True)
     if bot_state.running and _live_stream_task is not None and not _live_stream_task.done():
         return bot_state
+    if (_live_stream_task is not None and not _live_stream_task.done()
+            and _live_stream_task.get_loop() is asyncio.get_running_loop()):
+        _live_stream_task.cancel()
+        try:
+            await _live_stream_task
+        except asyncio.CancelledError:
+            pass
     bot_state.running = True
     bot_state.interval = "tick"
     bot_state.next_check_at = None
@@ -316,6 +348,12 @@ async def start_bot() -> BotRuntimeState:
 @app.post("/api/v1/bot/stop")
 async def stop_bot() -> BotRuntimeState:
     bot_state.running = False
+    if _auto_resume_enabled:
+        try:
+            _paper_store.set_run_intent(False)
+        except Exception as exc:
+            _live_stream_stop.set()
+            raise HTTPException(503, "Paper bot paused; persistent restart intent could not be cleared.") from exc
     bot_state.next_check_at = None
     _live_stream_stop.set()
     if (_live_stream_task is not None and not _live_stream_task.done()
