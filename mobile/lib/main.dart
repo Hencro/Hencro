@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'services/api_client.dart';
+import 'paper_details.dart';
 
 void main() => runApp(const HencroApp());
 
@@ -71,6 +72,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Map<String, dynamic>? serverBot;
   Map<String, dynamic>? serverPortfolio;
   List<Map<String, dynamic>> serverVariants = [];
+  bool serverPricesFresh = false;
 
   String serverMoney(dynamic value) {
     final n = double.tryParse(value?.toString() ?? '');
@@ -90,6 +92,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       final leveraged = results[1]['leveraged_paper'];
       setState(() {
         serverBot = results[0];
+        serverPricesFresh = results[1]['connected'] == true && (results[1]['last_quote'] as Map?)?['status'] == 'live';
         serverPortfolio = results[2];
         serverVariants = ((leveraged is Map ? leveraged['variants'] : null) as List? ?? [])
             .whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
@@ -124,15 +127,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       else
         Text('Bot: ${serverBot!['running'] == true ? 'GESTARTET' : 'GESTOPPT'}', style: const TextStyle(color: muted)),
       if (serverVariants.isNotEmpty)
-        ...serverVariants.map((v) => Padding(
-          padding: const EdgeInsets.only(top: 10),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('${v['leverage']}x · Kontostand ${serverMoney(v['balance_eur'])}', style: const TextStyle(fontWeight: FontWeight.w600)),
-            Text('Kontowert: ${serverMoney(v['equity_eur'])} · Geschlossene Trades: ${v['closed_trades'] ?? 0}', style: const TextStyle(color: muted, fontSize: 11)),
-            if (v['position'] is Map)
-              Text('Offene Position: ${v['position']['side']} · Stop: ${serverMoney(v['position']['stop'])}', style: const TextStyle(color: muted, fontSize: 11)),
-          ]),
-        ))
+        ...serverVariants.map((v) => PaperAccountCard(account: v, fresh: serverError == null && serverPricesFresh))
       else if (serverPortfolio != null) ...[
         Text('Serverguthaben: ${serverMoney(serverPortfolio!['cash_eur'])}', style: const TextStyle(fontWeight: FontWeight.w600)),
         Text('Realisierter Gewinn/Verlust: ${serverMoney(serverPortfolio!['realized_pnl_eur'])} · Gebühren: ${serverMoney(serverPortfolio!['fees_paid_eur'])}', style: const TextStyle(color: muted, fontSize: 11)),
@@ -150,8 +145,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
       if (records.isEmpty) const Text('Keine Serveraktivitäten verfügbar.', style: TextStyle(color: muted)),
       ...records.take(20).map((r) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 5),
-        child: Text('${r['timestamp'] ?? ''} · ${r['message'] ?? r['event'] ?? ''}', style: const TextStyle(color: muted, fontSize: 11)),
+        child: Text('${paperTime(r['timestamp'])} · ${paperMessage(r['message'] ?? r['event'])}', style: const TextStyle(color: muted, fontSize: 11)),
       )),
+      const SizedBox(height: 15),
+      PaperTradeHistory(accounts: serverVariants),
       const SizedBox(height: 15),
       const Divider(),
       const SizedBox(height: 10),
@@ -545,11 +542,8 @@ class _PaperBotCardState extends State<PaperBotCard> {
   List<Map<String, dynamic>> leveragedVariants = [];
   String persistence = 'unbekannt';
   bool statusUnavailable = true;
-
-  String _euro(dynamic value) {
-    final parsed = double.tryParse(value?.toString() ?? '');
-    return parsed == null || !parsed.isFinite ? '—' : '${parsed.toStringAsFixed(2)} €';
-  }
+  Map<String, dynamic> warmup = {};
+  Map<String, dynamic> indicators = {};
 
   String _formatTime(dynamic value) {
     if (value == null) return 'Noch keine';
@@ -581,18 +575,20 @@ class _PaperBotCardState extends State<PaperBotCard> {
         running = data['running'] == true;
         lastSignal = decision?['signal']?.toString() ?? data['last_signal']?.toString() ?? 'hold';
         statusUnavailable = false;
+        warmup = Map<String, dynamic>.from(live['warmup'] as Map? ?? {});
+        indicators = Map<String, dynamic>.from(live['indicators'] as Map? ?? {});
         livePrice = double.tryParse(quote?['last']?.toString() ?? '');
         leveragedVariants = (leveraged?['variants'] as List? ?? []).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
         persistence = leveraged?['persistence']?.toString() ?? 'unbekannt';
         liveDataStatus = quote == null
             ? 'Warte auf Kraken-WebSocket'
             : live['connected'] != true ? 'NICHT AKTUELL' : (quote['status']?.toString() ?? 'unbekannt').toUpperCase();
-        liveDecision = decision?['rationale']?.toString() ?? 'Noch keine Tick-Auswertung';
+        liveDecision = paperMessage(decision?['rationale'] ?? 'Noch keine Tick-Auswertung');
         orders = (data['simulated_orders'] as num?)?.toInt() ?? 0;
         lastCheckAt = DateTime.tryParse(data['last_check_at']?.toString() ?? '');
         nextCheckAt = DateTime.tryParse(data['next_check_at']?.toString() ?? '');
         activity = (data['activity'] as List? ?? []).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList().reversed.take(5).toList();
-        status = data['last_message']?.toString() ?? 'Status geladen.';
+        status = paperMessage(data['last_message'] ?? 'Status geladen.');
       });
     } catch (e) {
       if (mounted) setState(() {
@@ -615,7 +611,7 @@ class _PaperBotCardState extends State<PaperBotCard> {
       setState(() {
         running = data['running'] == true;
         nextCheckAt = DateTime.tryParse(data['next_check_at']?.toString() ?? '');
-        status = data['last_message']?.toString() ?? 'Paper-Bot gestartet.';
+        status = paperMessage(data['last_message'] ?? 'Paper-Bot gestartet.');
       });
     } catch (e) {
       if (mounted) setState(() => status = e.toString().replaceFirst('Exception: ', ''));
@@ -633,7 +629,7 @@ class _PaperBotCardState extends State<PaperBotCard> {
       setState(() {
         running = data['running'] == true;
         nextCheckAt = DateTime.tryParse(data['next_check_at']?.toString() ?? '');
-        status = data['last_message']?.toString() ?? 'Paper-Bot gestoppt.';
+        status = paperMessage(data['last_message'] ?? 'Paper-Bot gestoppt.');
       });
     } catch (e) {
       if (mounted) setState(() => status = e.toString().replaceFirst('Exception: ', ''));
@@ -670,39 +666,32 @@ class _PaperBotCardState extends State<PaperBotCard> {
       const Text('BTC/EUR · Kraken-Tickstream · Nur Paper Trading',
           style: TextStyle(color: muted, fontSize: 11)),
       const SizedBox(height: 6),
-      Text('Kurs: ${livePrice == null ? '—' : livePrice!.toStringAsFixed(2) + ' €'} · Daten: $liveDataStatus',
+      Text('Kurs: ${livePrice == null ? '—' : paperFormat(livePrice, suffix: ' €')} · Daten: $liveDataStatus',
           style: const TextStyle(color: muted, fontSize: 11)),
-      Text('Tick-Signal: ${lastSignal.toUpperCase()} · $liveDecision',
+      Text('Tick-Signal: ${paperSignal(lastSignal)} · $liveDecision',
           style: const TextStyle(color: muted, fontSize: 10)),
       const SizedBox(height: 8),
-      Text('Letztes Signal: ${lastSignal.toUpperCase()} · Paper-Orders: $orders',
+      Text('Letztes Signal: ${paperSignal(lastSignal)} · Paper-Orders: $orders',
           style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
       const SizedBox(height: 6),
       Text(status, style: const TextStyle(color: muted, fontSize: 11)),
       const SizedBox(height: 8),
       Text('Letzte Prüfung: ${_formatTime(lastCheckAt?.toIso8601String())}', style: const TextStyle(color: muted, fontSize: 10)),
+      StrategyDetails(warmup: warmup, indicators: indicators, active: running && !statusUnavailable && liveDataStatus == 'LIVE'),
       const SizedBox(height: 10),
       const Text('HEBEL-VERGLEICH · VIRTUELLE KONTEN', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 11)),
       if (leveragedVariants.isEmpty)
         const Text('Keine Hebel-Kontodaten vom Backend verfügbar.', style: TextStyle(color: muted, fontSize: 11)),
       if (statusUnavailable && leveragedVariants.isNotEmpty)
         const Text('Letzter bekannter Stand – nicht aktuell.', style: TextStyle(color: muted, fontSize: 11)),
-      ...leveragedVariants.map((variant) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 5),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('${variant['leverage']}x · Kontostand ${_euro(variant['balance_eur'])}', style: const TextStyle(fontWeight: FontWeight.w600)),
-          Text('Bewertung: ${_euro(variant['equity_eur'])} · Trades: ${variant['closed_trades'] ?? 0}', style: const TextStyle(color: muted, fontSize: 11)),
-          if (variant['position'] is Map)
-            Text('Position: ${variant['position']['side']} · Stop: ${_euro(variant['position']['stop'])} · Ziel: ${_euro(variant['position']['target'])}', style: const TextStyle(color: muted, fontSize: 10)),
-        ]),
-      )),
-      Text('Speicherung: $persistence', style: const TextStyle(color: muted, fontSize: 10)),
+      ...leveragedVariants.map((v) => PaperAccountCard(account: v, fresh: !statusUnavailable && liveDataStatus == 'LIVE')),
+      Text('Speicherung: ${persistence == 'sqlite_checkpoint' ? 'SQLite (dauerhafter Datenträger separat erforderlich)' : persistence}', style: const TextStyle(color: muted, fontSize: 10)),
       if (activity.isNotEmpty) ...[
         const SizedBox(height: 8),
         const Text('LETZTE AKTIVITÄTEN', style: TextStyle(color: muted, fontSize: 9, letterSpacing: 1, fontWeight: FontWeight.w700)),
         ...activity.map((entry) => Padding(
           padding: const EdgeInsets.only(top: 3),
-          child: Text('${_formatTime(entry['timestamp'])} · ${entry['message'] ?? entry['event']}', style: const TextStyle(color: muted, fontSize: 10)),
+          child: Text('${_formatTime(entry['timestamp'])} · ${paperMessage(entry['message'] ?? entry['event'])}', style: const TextStyle(color: muted, fontSize: 10)),
         )),
       ],
       const SizedBox(height: 10),
