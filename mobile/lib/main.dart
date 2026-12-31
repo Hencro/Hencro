@@ -270,11 +270,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget header() => Row(children: [
     Container(width: 42, height: 42, decoration: BoxDecoration(color: green.withValues(alpha: .13), borderRadius: BorderRadius.circular(13)), child: const Icon(Icons.bolt_rounded, color: green)),
     const SizedBox(width: 11),
-    const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text('HENCRO', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, letterSpacing: 2)),
       Text('TRADING TERMINAL', style: TextStyle(fontSize: 9, color: muted, letterSpacing: 1.7)),
-    ]),
-    const Spacer(), pill('PAPER', green),
+    ])),
+    const SizedBox(width: 8), pill('PAPER', green),
   ]);
 
   Widget dashboard() => ListView(padding: const EdgeInsets.fromLTRB(20, 14, 20, 28), children: [
@@ -357,8 +357,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
     const SizedBox(height: 16),
     Container(padding: const EdgeInsets.all(15), decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(16)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       const Text('Handelsmodus', style: TextStyle(fontWeight: FontWeight.w700)), const SizedBox(height: 8),
-      SegmentedButton<bool>(showSelectedIcon: false, segments: const [ButtonSegment(value: false, label: Text('Assisted')), ButtonSegment(value: true, label: Text('Automatic'))],
-        selected: {automatic}, onSelectionChanged: (v) => setState(() => automatic = v.first)),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        ChoiceChip(label: const Text('Assisted'), selected: !automatic, onSelected: (_) => setState(() => automatic = false)),
+        ChoiceChip(label: const Text('Automatic'), selected: automatic, onSelected: (_) => setState(() => automatic = true)),
+      ]),
       const SizedBox(height: 8),
       Text(automatic ? 'Lokale Demo-Auswahl. Der Serverbot wird separat oben gesteuert.' : 'Lokale Demo-Orders sind unabhängig vom Serverbot.', style: const TextStyle(color: muted, fontSize: 12)),
     ])),
