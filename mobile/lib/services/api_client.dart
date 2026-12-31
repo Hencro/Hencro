@@ -14,7 +14,37 @@ class HencroApiClient {
   static final authenticated = ValueNotifier<bool>(false);
 
   static Future<void> signIn(String key) async {
-    if (!RegExp(r'^[A-Za-z0-9_-]{32,128} => baseUrl.trim().isNotEmpty;
+    if (key.length < 32 || key.length > 128 || RegExp(r'[^A-Za-z0-9_-]').hasMatch(key)) {
+      throw Exception('Der Zugangsschlüssel muss 32–128 Zeichen aus A–Z, a–z, 0–9, _ oder - enthalten.');
+    }
+    final uri = Uri.parse(baseUrl).resolve('/api/v1/auth/session');
+    if (uri.scheme != 'https') {
+      throw Exception('Anmeldung erfordert eine HTTPS-Verbindung.');
+    }
+    final client = http.Client();
+    try {
+      final request = http.Request('GET', uri)
+        ..followRedirects = false
+        ..headers['Authorization'] = 'Bearer $key';
+      final response = await http.Response.fromStream(await client.send(request).timeout(const Duration(seconds: 15))).timeout(const Duration(seconds: 15));
+      if (response.statusCode == 401) throw Exception('Zugangsschlüssel ungültig.');
+      if (response.statusCode == 503) throw Exception('Zugangsschutz auf dem Server noch nicht eingerichtet.');
+      if (response.statusCode != 200) throw Exception('Anmeldung derzeit nicht möglich.');
+      final data = jsonDecode(response.body);
+      if (data is! Map || data['authenticated'] != true) throw Exception('Anmeldung vom Server nicht bestätigt.');
+      _accessKey = key;
+      authenticated.value = true;
+    } finally {
+      client.close();
+    }
+  }
+
+  static void signOut() {
+    _accessKey = null;
+    authenticated.value = false;
+  }
+
+  bool get isConfigured => baseUrl.trim().isNotEmpty;
 
   Uri _uri(String path, [Map<String, String>? query]) =>
       Uri.parse(baseUrl).resolve(path).replace(queryParameters: query);
