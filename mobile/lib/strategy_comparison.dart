@@ -113,14 +113,16 @@ class _ResearchComparisonCardState extends State<ResearchComparisonCard> {
         const Text('Unabhängige historische Simulationen mit 100 € und max. 2x Hebel. Keine Änderung der laufenden Konten.'),
         const SizedBox(height: 8),
         DropdownButtonFormField<int>(
+          isExpanded: true,
           initialValue: limit,
-          decoration: const InputDecoration(labelText: 'Maximale Anzahl Minutenkerzen'),
+          decoration: const InputDecoration(labelText: 'Testzeitraum (max.)'),
           items: const [DropdownMenuItem(value: 720, child: Text('720 · bis zu 12 Std.')),
             DropdownMenuItem(value: 1440, child: Text('1440 · bis zu 24 Std.')),
             DropdownMenuItem(value: 2880, child: Text('2880 · bis zu 48 Std.'))],
           onChanged: busy ? null : (v) => setState(() { limit = v!; result = null; }),
         ),
         DropdownButtonFormField<int>(
+          isExpanded: true,
           initialValue: fee,
           decoration: const InputDecoration(labelText: 'Modellgebühr je Seite'),
           items: const [DropdownMenuItem(value: 10, child: Text('0,10 %')),
