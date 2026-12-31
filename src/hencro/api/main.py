@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from hencro.domain.instruments import AssetClass, INSTRUMENT_CATALOG, Instrument
 from hencro.domain.market_data import MarketDataStatus
 from hencro.domain.backtest_request import BacktestRequest
-from hencro.domain.bot import BotRuntimeState, BotTickRequest
+from hencro.domain.bot import BotActivity, BotRuntimeState, BotTickRequest
 from hencro.domain.models import (
     Environment,
     ModeSettings,
@@ -283,12 +283,12 @@ async def _live_market_stream_loop() -> None:
 
 
 def _record_bot_activity(event: str, message: str, signal: str | None = None) -> None:
-    bot_state.activity.append({
-        "timestamp": datetime.now(timezone.utc),
-        "event": event,
-        "signal": signal,
-        "message": message,
-    })
+    bot_state.activity.append(BotActivity(
+        timestamp=datetime.now(timezone.utc),
+        event=event,
+        signal=signal,
+        message=message,
+    ))
     bot_state.activity = bot_state.activity[-50:]
 
 
@@ -335,6 +335,7 @@ async def start_bot() -> BotRuntimeState:
             pass
     bot_state.running = True
     bot_state.interval = "tick"
+    bot_state.strategy = "balanced_ema_rsi_atr"
     bot_state.next_check_at = None
     _live_strategy.reset()
     if _live_stream_task is None or _live_stream_task.done():
