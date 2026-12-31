@@ -65,11 +65,108 @@ class _DashboardScreenState extends State<DashboardScreen> {
   bool loadingMarket = false;
   String? marketError;
   int storedCandles = 0;
+  Timer? serverRefresh;
+  bool loadingServer = false;
+  String? serverError;
+  Map<String, dynamic>? serverBot;
+  Map<String, dynamic>? serverPortfolio;
+  List<Map<String, dynamic>> serverVariants = [];
+
+  String serverMoney(dynamic value) {
+    final n = double.tryParse(value?.toString() ?? '');
+    return n == null || !n.isFinite ? '—' : money(n);
+  }
+
+  Future<void> _refreshServer() async {
+    if (!marketApi.isConfigured || loadingServer || !mounted) return;
+    loadingServer = true;
+    try {
+      final results = await Future.wait([
+        marketApi.botStatus(),
+        marketApi.liveMarketStatus(),
+        marketApi.paperPortfolio(),
+      ]);
+      if (!mounted) return;
+      final leveraged = results[1]['leveraged_paper'];
+      setState(() {
+        serverBot = results[0];
+        serverPortfolio = results[2];
+        serverVariants = ((leveraged is Map ? leveraged['variants'] : null) as List? ?? [])
+            .whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        serverError = null;
+      });
+    } catch (e) {
+      if (mounted) setState(() => serverError = e.toString());
+    } finally {
+      loadingServer = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    serverRefresh?.cancel();
+    marketApi.close();
+    super.dispose();
+  }
+
+  Widget serverOverview() => Container(
+    padding: const EdgeInsets.all(14),
+    decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(15)),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const Text('SERVER-PAPER-TRADING', style: TextStyle(fontWeight: FontWeight.w700)),
+      const SizedBox(height: 8),
+      if (!marketApi.isConfigured)
+        const Text('Backend-Adresse nicht konfiguriert.', style: TextStyle(color: muted))
+      else if (serverError != null)
+        const Text('Serverdaten nicht aktuell – letzter bekannter Stand.', style: TextStyle(color: Colors.orange))
+      else if (serverBot == null)
+        const Text('Serverdaten werden geladen …', style: TextStyle(color: muted))
+      else
+        Text('Bot: ${serverBot!['running'] == true ? 'GESTARTET' : 'GESTOPPT'}', style: const TextStyle(color: muted)),
+      if (serverVariants.isNotEmpty)
+        ...serverVariants.map((v) => Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('${v['leverage']}x · Kontostand ${serverMoney(v['balance_eur'])}', style: const TextStyle(fontWeight: FontWeight.w600)),
+            Text('Kontowert: ${serverMoney(v['equity_eur'])} · Geschlossene Trades: ${v['closed_trades'] ?? 0}', style: const TextStyle(color: muted, fontSize: 11)),
+            if (v['position'] is Map)
+              Text('Offene Position: ${v['position']['side']} · Stop: ${serverMoney(v['position']['stop'])}', style: const TextStyle(color: muted, fontSize: 11)),
+          ]),
+        ))
+      else if (serverPortfolio != null) ...[
+        Text('Serverguthaben: ${serverMoney(serverPortfolio!['cash_eur'])}', style: const TextStyle(fontWeight: FontWeight.w600)),
+        Text('Realisierter Gewinn/Verlust: ${serverMoney(serverPortfolio!['realized_pnl_eur'])} · Gebühren: ${serverMoney(serverPortfolio!['fees_paid_eur'])}', style: const TextStyle(color: muted, fontSize: 11)),
+      ],
+      TextButton(onPressed: _refreshServer, child: const Text('Serverstatus aktualisieren')),
+    ]),
+  );
+
+  Widget serverActivity() {
+    final records = (serverBot?['activity'] as List? ?? []).whereType<Map>().toList().reversed;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const Text('BOT-AKTIVITÄTEN AUF DEM SERVER', style: TextStyle(fontWeight: FontWeight.w700)),
+      const SizedBox(height: 8),
+      if (serverError != null) const Text('Letzter bekannter Stand – nicht aktuell.', style: TextStyle(color: Colors.orange)),
+      if (records.isEmpty) const Text('Keine Serveraktivitäten verfügbar.', style: TextStyle(color: muted)),
+      ...records.take(20).map((r) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 5),
+        child: Text('${r['timestamp'] ?? ''} · ${r['message'] ?? r['event'] ?? ''}', style: const TextStyle(color: muted, fontSize: 11)),
+      )),
+      const SizedBox(height: 15),
+      const Divider(),
+      const SizedBox(height: 10),
+      const Text('LOKALE MANUELLE DEMO-ORDERS', style: TextStyle(fontWeight: FontWeight.w700)),
+    ]);
+  }
 
   @override
   void initState() {
     super.initState();
     _refreshBtcMarket();
+    if (marketApi.isConfigured) {
+      _refreshServer();
+      serverRefresh = Timer.periodic(const Duration(seconds: 10), (_) => _refreshServer());
+    }
   }
 
   double priceFor(Asset asset) =>
@@ -110,7 +207,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   void notify(String s) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s)));
 
   Future<void> order(Asset asset, bool buy) async {
-    final controller = TextEditingController(text: buy ? '250' : '');
+    final controller = TextEditingController(text: buy ? '25' : '');
     final held = holdings[asset.symbol] ?? 0;
     final value = await showDialog<double>(context: context, builder: (context) => AlertDialog(
       backgroundColor: panel, title: Text((buy ? 'Kaufen: ' : 'Verkaufen: ') + asset.name),
@@ -181,14 +278,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
   ]);
 
   Widget dashboard() => ListView(padding: const EdgeInsets.fromLTRB(20, 14, 20, 28), children: [
-    header(), const SizedBox(height: 27),
-    const Text('PORTFOLIO-WERT', style: TextStyle(color: muted, fontSize: 11, letterSpacing: 1.4)),
+    header(), const SizedBox(height: 20),
+    serverOverview(), const SizedBox(height: 22),
+    const Text('LOKALER DEMO-PORTFOLIO-WERT', style: TextStyle(color: muted, fontSize: 11, letterSpacing: 1.4)),
     const SizedBox(height: 7),
     Text(money(totalValue), style: const TextStyle(fontSize: 34, fontWeight: FontWeight.w700)),
     Text('Virtuelles Guthaben · ' + trades.length.toString() + ' ausgeführte Trades', style: const TextStyle(color: muted, fontSize: 12)),
     const SizedBox(height: 18),
     Row(children: [metric('Cash', money(cash), Icons.account_balance_wallet_outlined), const SizedBox(width: 10), metric('Investiert', money(invested), Icons.pie_chart_outline)]),
-    const SizedBox(height: 22), section('PAPER-PORTFOLIO', 'Demo-Bewertung'),
+    const SizedBox(height: 22), section('LOKALES DEMO-PORTFOLIO', 'Nur manuelle Orders'),
     const SizedBox(height: 10),
     if (holdings.isEmpty) empty('Noch keine Positionen', 'Gehe zu Märkte und führe deinen ersten Testkauf aus.', Icons.wallet_outlined)
     else ...holdings.entries.map((e) => holding(assets.firstWhere((a) => a.symbol == e.key), e.value)),
@@ -227,7 +325,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget activity() => ListView(padding: const EdgeInsets.fromLTRB(20, 14, 20, 28), children: [
     header(), const SizedBox(height: 25),
     const Text('Aktivität', style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold)),
-    Text(trades.length.toString() + ' Paper-Orders · Gebühren: ' + money(fees), style: const TextStyle(color: muted)),
+    serverActivity(), const SizedBox(height: 8),
+    Text(trades.length.toString() + ' lokale Demo-Orders · Gebühren: ' + money(fees), style: const TextStyle(color: muted)),
     const SizedBox(height: 16),
     if (trades.isEmpty) empty('Noch keine Aktivität', 'Deine Testkäufe und Verkäufe erscheinen hier.', Icons.receipt_long_rounded)
     else ...trades.map((t) => Container(
@@ -261,15 +360,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
       SegmentedButton<bool>(showSelectedIcon: false, segments: const [ButtonSegment(value: false, label: Text('Assisted')), ButtonSegment(value: true, label: Text('Automatic'))],
         selected: {automatic}, onSelectionChanged: (v) => setState(() => automatic = v.first)),
       const SizedBox(height: 8),
-      Text(automatic ? 'Automatic ist derzeit nur eine Demo-Auswahl. Es werden keine automatischen Orders erzeugt.' : 'Assisted: Testorders werden nur nach deinem manuellen Klick ausgeführt.', style: const TextStyle(color: muted, fontSize: 12)),
+      Text(automatic ? 'Lokale Demo-Auswahl. Der Serverbot wird separat oben gesteuert.' : 'Lokale Demo-Orders sind unabhängig vom Serverbot.', style: const TextStyle(color: muted, fontSize: 12)),
     ])),
     const SizedBox(height: 12),
     Container(padding: const EdgeInsets.all(15), decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(16)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      const Text('Paper-Konto', style: TextStyle(fontWeight: FontWeight.w700)),
+      const Text('Lokales Demo-Konto', style: TextStyle(fontWeight: FontWeight.w700)),
       const SizedBox(height: 7),
       const Text('Startkapital: 100,00 €\nGebühr pro Order: 0,1 %\nKurse: feste Beispieldaten', style: TextStyle(color: muted, height: 1.6)),
       const SizedBox(height: 10),
-      OutlinedButton.icon(onPressed: resetAccount, icon: const Icon(Icons.restart_alt), label: const Text('Paper-Konto zurücksetzen')),
+      OutlinedButton.icon(onPressed: resetAccount, icon: const Icon(Icons.restart_alt), label: const Text('Lokales Demo-Konto zurücksetzen')),
     ])),
     const SizedBox(height: 18),
     const Text('Sicherheit: Orders bleiben Paper-Trading. Kraken liefert nur BTC/EUR-Marktdaten; andere Kurse sind Demo-Werte. Keine echten Orders.', style: TextStyle(color: muted, fontSize: 11, height: 1.5)),
