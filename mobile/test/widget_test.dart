@@ -52,9 +52,12 @@ void main() {
     await tester.pumpWidget(const HencroApp());
     await tester.tap(find.text('Einstellungen'));
     await tester.pumpAndSettle();
+    expect(find.text('Backend-Verbindung'), findsOneWidget);
+    // The expanded strategy details move the mode controls below the fold.
+    await tester.scrollUntilVisible(find.text('Handelsmodus'), 180, scrollable: find.byType(Scrollable).first);
     expect(find.text('Handelsmodus'), findsOneWidget);
     expect(find.text('Assisted'), findsOneWidget);
     expect(find.text('Automatic'), findsOneWidget);
-    expect(find.text('Backend-Verbindung'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }
