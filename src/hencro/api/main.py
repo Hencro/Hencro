@@ -30,6 +30,7 @@ from hencro.services.kraken_market_data import KrakenMarketDataError, fetch_krak
 from hencro.services.kraken_stream import BalancedTickStrategy, stream_kraken_btc_eur
 from hencro.services.portfolio import PaperPortfolio
 from hencro.services.leveraged_paper import LeveragedPaperEngine
+from hencro.services.strategy_lab import PROFILES, StrategyLab
 from hencro.services.paper_state_store import PaperStateStore
 from hencro.services.risk import evaluate_order
 
@@ -102,6 +103,7 @@ _auto_resume_enabled = (
     and bool(os.getenv("HENCRO_PAPER_DB"))
 )
 _leveraged_engine = LeveragedPaperEngine(_paper_store)
+_strategy_lab = StrategyLab(PaperStateStore(_paper_store.path + '.strategies'))
 _live_status: dict = {
     "connected": False,
     "last_quote": None,
@@ -224,9 +226,12 @@ def get_live_market_status() -> dict:
     status["warmup"] = {"completed": min(len(_live_strategy.bars), 30), "required": 30,
                         "ready": len(_live_strategy.bars) >= 30}
     status["connected"] = bool(status["connected"] and age is not None and 0 <= age <= 15)
+    with _live_order_lock:
+        leveraged = _leveraged_engine.snapshot()
+        strategies = _strategy_lab.snapshot()
     return {**status, "running": bot_state.running, "paper_only": True,
             "auto_resume_enabled": _auto_resume_enabled,
-            "leveraged_paper": get_leveraged_paper()}
+            "leveraged_paper": leveraged, "strategy_lab": strategies}
 
 
 async def _on_live_quote(quote) -> None:
@@ -259,8 +264,22 @@ async def _on_live_quote(quote) -> None:
     # Protective exits run even when the signal is hold or the spread is wide.
     with _live_order_lock:
         try:
-            events = _leveraged_engine.step(signal, quote.bid, quote.ask, datetime.now(timezone.utc),
+            now = datetime.now(timezone.utc)
+            events = _leveraged_engine.step(signal, quote.bid, quote.ask, now,
                                             _live_strategy.stop_fraction)
+            for event in events:
+                message = f"Paper {event['leverage']}x: {event['event']}"
+                _record_bot_activity("leveraged_paper", message, signal)
+            if events:
+                _live_status["last_leveraged_events"] = events
+                bot_state.simulated_orders += len(events)
+
+            lab_events = _strategy_lab.step(_live_strategy, signal, quote, now)
+            for event in lab_events:
+                label = PROFILES[event["strategy"]]["label"]
+                _record_bot_activity("strategy_lab", f"Strategielabor {label}: {event['event']}")
+            if lab_events:
+                _live_status["last_strategy_events"] = lab_events
         except Exception as exc:
             bot_state.running = False
             bot_state.last_message = "Paper checkpoint/engine failure: trading paused."
@@ -273,12 +292,6 @@ async def _on_live_quote(quote) -> None:
                 except Exception:
                     _record_bot_activity("error", "Could not disarm stored restart intent; inspect database before restarting.")
             return
-        for event in events:
-            message = f"Paper {event['leverage']}x: {event['event']}"
-            _record_bot_activity("leveraged_paper", message, signal)
-        if events:
-            _live_status["last_leveraged_events"] = events
-            bot_state.simulated_orders += len(events)
 
 
 @app.get("/api/v1/bot/leveraged-paper")
@@ -351,6 +364,7 @@ async def start_bot() -> BotRuntimeState:
     bot_state.strategy = "balanced_ema_rsi_atr"
     bot_state.next_check_at = None
     _live_strategy.reset()
+    _strategy_lab.reset_signals()
     _live_status["indicators"] = {}
     _live_status["last_decision"] = None
     if _live_stream_task is None or _live_stream_task.done():
