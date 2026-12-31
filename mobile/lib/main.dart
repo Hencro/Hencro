@@ -355,8 +355,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     Container(padding: const EdgeInsets.all(15), decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(16)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       const Text('Handelsmodus', style: TextStyle(fontWeight: FontWeight.w700)), const SizedBox(height: 8),
       Wrap(spacing: 8, runSpacing: 8, children: [
-        ChoiceChip(label: const Text('Assisted'), selected: !automatic, onSelected: (_) => setState(() => automatic = false)),
-        ChoiceChip(label: const Text('Automatic'), selected: automatic, onSelected: (_) => setState(() => automatic = true)),
+        ChoiceChip(label: const Text('Unterstützt'), selected: !automatic, onSelected: (_) => setState(() => automatic = false)),
+        ChoiceChip(label: const Text('Automatisch'), selected: automatic, onSelected: (_) => setState(() => automatic = true)),
       ]),
       const SizedBox(height: 8),
       Text(automatic ? 'Lokale Demo-Auswahl. Der Serverbot wird separat oben gesteuert.' : 'Lokale Demo-Orders sind unabhängig vom Serverbot.', style: const TextStyle(color: muted, fontSize: 12)),
@@ -663,15 +663,15 @@ class _PaperBotCardState extends State<PaperBotCard> {
         ),
       ]),
       const SizedBox(height: 8),
-      const Text('BTC/EUR · Kraken-Tickstream · Nur Paper Trading',
+      const Text('BTC/EUR · Kraken-Live-Kurse · Nur virtueller Handel',
           style: TextStyle(color: muted, fontSize: 11)),
       const SizedBox(height: 6),
-      Text('Kurs: ${livePrice == null ? '—' : paperFormat(livePrice, suffix: ' €')} · Daten: $liveDataStatus',
+      Text('Kurs: ${livePrice == null ? '—' : paperFormat(livePrice, suffix: ' €')} · Daten: ${liveDataStatus == 'LIVE' ? 'AKTUELL' : liveDataStatus}',
           style: const TextStyle(color: muted, fontSize: 11)),
       Text('Tick-Signal: ${paperSignal(lastSignal)} · $liveDecision',
           style: const TextStyle(color: muted, fontSize: 10)),
       const SizedBox(height: 8),
-      Text('Letztes Signal: ${paperSignal(lastSignal)} · Paper-Orders: $orders',
+      Text('Letztes Signal: ${paperSignal(lastSignal)} · Simulierte Orders: $orders',
           style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
       const SizedBox(height: 6),
       Text(status, style: const TextStyle(color: muted, fontSize: 11)),
@@ -685,7 +685,7 @@ class _PaperBotCardState extends State<PaperBotCard> {
       if (statusUnavailable && leveragedVariants.isNotEmpty)
         const Text('Letzter bekannter Stand – nicht aktuell.', style: TextStyle(color: muted, fontSize: 11)),
       ...leveragedVariants.map((v) => PaperAccountCard(account: v, fresh: !statusUnavailable && liveDataStatus == 'LIVE')),
-      Text('Speicherung: ${persistence == 'sqlite_checkpoint' ? 'SQLite (dauerhafter Datenträger separat erforderlich)' : persistence}', style: const TextStyle(color: muted, fontSize: 10)),
+      Text('Speicherung: ${persistence == 'sqlite_checkpoint' ? 'SQLite (dauerhafter Datenträger separat erforderlich)' : persistence == 'in_memory' ? 'Arbeitsspeicher' : persistence}', style: const TextStyle(color: muted, fontSize: 10)),
       if (activity.isNotEmpty) ...[
         const SizedBox(height: 8),
         const Text('LETZTE AKTIVITÄTEN', style: TextStyle(color: muted, fontSize: 9, letterSpacing: 1, fontWeight: FontWeight.w700)),
