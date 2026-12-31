@@ -436,10 +436,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
       const SizedBox(height: 3), Text(label, style: const TextStyle(color: muted, fontSize: 10)),
     ])));
 
-  Widget section(String title, String trailing) => Row(children: [
-    Text(title, style: const TextStyle(fontSize: 11, color: muted, letterSpacing: 1.2, fontWeight: FontWeight.w700)),
-    const Spacer(), Text(trailing, style: const TextStyle(fontSize: 10, color: green)),
-  ]);
+  Widget section(String title, String trailing) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Expanded(child: Text(title, style: const TextStyle(fontSize: 11, color: muted, letterSpacing: 1.2, fontWeight: FontWeight.w700))),
+      const SizedBox(width: 8),
+      Flexible(child: Text(trailing, textAlign: TextAlign.end, style: const TextStyle(fontSize: 10, color: green))),
+    ],
+  );
   Widget pill(String text, Color color) => Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
     decoration: BoxDecoration(color: color.withValues(alpha: .12), borderRadius: BorderRadius.circular(30), border: Border.all(color: color.withValues(alpha: .25))),
     child: Text(text, style: TextStyle(color: color, fontSize: 9, fontWeight: FontWeight.w800, letterSpacing: .7)));
