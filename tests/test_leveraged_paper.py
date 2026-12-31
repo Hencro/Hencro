@@ -124,3 +124,30 @@ def test_dashboard_metrics_and_history_survive_restart(tmp_path):
     assert trade["opened_at"] == NOW.isoformat()
     assert restored["balance_history"][-1]["balance_eur"] == restored["balance_eur"]
     assert abs(D(restored["net_pnl_eur"]) + D("0.5")) < D("0.000001")
+
+
+def test_entry_filter_does_not_disable_protective_exits():
+    a = Account(2)
+    assert a.step("buy", D("49999"), D("50001"), NOW, entry_allowed=False) is None
+    assert a.position is None
+    assert a.step("buy", D("49999"), D("50001"), NOW) == "opened"
+    stop = a.position.stop
+    assert a.step("hold", stop, stop + D("1"), NOW + timedelta(seconds=1), entry_allowed=False) == "stop_loss"
+
+
+def test_diagnostics_report_actual_fees_and_losses():
+    now = datetime.now(timezone.utc)
+    a = Account(3)
+    a.step("buy", D("49999"), D("50001"), now)
+    stop = a.position.stop
+    a.step("hold", stop, stop + D("1"), now + timedelta(seconds=1))
+    stats = a.diagnostics()
+    assert stats["sample_trades"] == 1
+    assert stats["losses"] == 1
+    assert stats["wins"] == 0
+    assert stats["exit_reasons"] == {"stop_loss": 1}
+    assert D(stats["known_fees_eur"]) > 0
+    assert abs(D(stats["daily_risk"]["remaining_eur"]) - D("1.5")) < D("0.000001")
+    assert not stats["daily_risk"]["entry_blocked"]
+    a.day_losses = D("2")
+    assert a.diagnostics()["daily_risk"]["entry_blocked"]
