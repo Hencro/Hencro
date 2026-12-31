@@ -22,7 +22,7 @@ from hencro.domain.models import (
     TradingMode,
 )
 from hencro.services.backtesting import SmaCrossStrategy, run_backtest
-from hencro.services.balanced_replay import replay_balanced
+from hencro.services.balanced_replay import compare_cost_filter, replay_balanced
 from hencro.services.candle_store import CandleStore
 from hencro.services.paper_broker import simulate_order
 from hencro.services.paper_bot import evaluate_latest_candle
@@ -450,6 +450,20 @@ def create_balanced_backtest(limit: int = 720, spread_bps: int = 5) -> dict:
     candles = [c for c in candles if c.closed_at <= now]
     try:
         return replay_balanced(candles, spread_bps)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/v1/backtests/compare-cost-filter")
+def compare_paper_strategies(limit: int = 720, spread_bps: int = 5) -> dict:
+    """Compare two paper strategies on stored completed BTC/EUR minute candles."""
+    if not 31 <= limit <= 720 or not 0 <= spread_bps <= 25:
+        raise HTTPException(422, "limit must be 31..720; spread_bps must be 0..25.")
+    candles = candle_store.get("crypto:btc-eur", "1m", limit=limit)
+    now = datetime.now(timezone.utc)
+    candles = [c for c in candles if c.closed_at <= now]
+    try:
+        return compare_cost_filter(candles, spread_bps)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 
