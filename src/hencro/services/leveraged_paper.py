@@ -46,7 +46,7 @@ class Account:
         direction = D(1) if p.side == "long" else D(-1)
         return direction * (price - p.entry) * p.quantity - FEE * (price + p.entry) * p.quantity
 
-    def step(self, signal: str, bid: D, ask: D, now: datetime, stop_fraction: D = STOP) -> str | None:
+    def step(self, signal: str, bid: D, ask: D, now: datetime, stop_fraction: D = STOP, *, entry_allowed: bool = True) -> str | None:
         if not (ZERO < bid <= ask):
             return None
         day = now.astimezone(timezone.utc).date().isoformat()
@@ -85,7 +85,7 @@ class Account:
                 self.last_close = now
                 return reason
             return None
-        if signal not in {"buy", "sell"} or self.balance <= ZERO:
+        if not entry_allowed or signal not in {"buy", "sell"} or self.balance <= ZERO:
             return None
         if self.last_close and (now - self.last_close).total_seconds() < COOLDOWN:
             return None
@@ -119,7 +119,44 @@ class Account:
                                  quantity * loss_per_unit, now.isoformat())
         return "opened"
 
-    def snapshot(self, bid: D | None = None, ask: D | None = None) -> dict:
+    def diagnostics(self) -> dict:
+        # Exact results for the retained closed trades only, not lifetime statistics.
+        pnls = [D(t["net_pnl_eur"]) for t in self.trades]
+        known_fees = [D(t["fees_eur"]) for t in self.trades if t.get("fees_eur") is not None]
+        wins = [p for p in pnls if p > ZERO]
+        losses = [p for p in pnls if p < ZERO]
+        reasons: dict[str, int] = {}
+        for trade in self.trades:
+            reason = trade.get("reason", "unknown")
+            reasons[reason] = reasons.get(reason, 0) + 1
+        gross_wins = sum(wins, ZERO)
+        gross_losses = -sum(losses, ZERO)
+        current_day = datetime.now(timezone.utc).date().isoformat()
+        active_day = self.day == current_day
+        used = self.day_losses if active_day else ZERO
+        daily_limit = (self.day_start if active_day else self.balance) * DAILY_LIMIT
+        remaining = max(ZERO, daily_limit - used)
+        return {
+            "sample_trades": len(pnls),
+            "total_closed_trades": self.total_trades,
+            "wins": len(wins), "losses": len(losses),
+            "flat": len(pnls) - len(wins) - len(losses),
+            "win_rate_pct": str(D(len(wins)) / len(pnls) * 100) if pnls else None,
+            "average_net_pnl_eur": str(sum(pnls, ZERO) / len(pnls)) if pnls else None,
+            "average_win_eur": str(gross_wins / len(wins)) if wins else None,
+            "average_loss_eur": str(-gross_losses / len(losses)) if losses else None,
+            "net_profit_factor": str(gross_wins / gross_losses) if gross_losses else None,
+            "known_fees_eur": str(sum(known_fees, ZERO)),
+            "fee_records": len(known_fees),
+            "exit_reasons": reasons,
+            "daily_risk": {
+                "date_utc": current_day, "limit_eur": str(daily_limit),
+                "used_eur": str(used), "remaining_eur": str(remaining),
+                "entry_blocked": remaining <= ZERO,
+            },
+        }
+
+    def snapshot(self, bid: D | None = None, ask: D | None = None, *, include_diagnostics: bool = True) -> dict:
         p = self.position
         mark = (bid if p and p.side == "long" else ask) if p else None
         pnl = self._pnl(mark) if mark is not None else None
@@ -147,6 +184,7 @@ class Account:
                 "unrealized_net_pnl_eur": str(pnl) if pnl is not None else None,
             },
             "recent_trades": self.trades[-20:],
+            **({"diagnostics": self.diagnostics()} if include_diagnostics else {}),
         }
 
 
@@ -201,12 +239,12 @@ class LeveragedPaperEngine:
             accounts.append(Account(**r))
         return accounts
 
-    def step(self, signal: str, bid: D, ask: D, now: datetime, stop_fraction: D = STOP) -> list[dict]:
+    def step(self, signal: str, bid: D, ask: D, now: datetime, stop_fraction: D = STOP, *, entry_allowed: bool = True) -> list[dict]:
         # Stage changes and publish them only after a successful durable commit.
         staged = deepcopy(self.accounts) if self.store is not None else self.accounts
         events = []
         for account in staged:
-            event = account.step(signal, bid, ask, now, stop_fraction)
+            event = account.step(signal, bid, ask, now, stop_fraction, entry_allowed=entry_allowed)
             if event:
                 events.append({"leverage": account.leverage, "event": event})
         if self.store is not None:
