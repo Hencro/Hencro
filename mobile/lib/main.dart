@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'services/api_client.dart';
 import 'paper_details.dart';
 import 'owner_login.dart';
+import 'strategy_comparison.dart';
 
 void main() => runApp(const HencroApp());
 
@@ -73,14 +74,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   bool loadingServer = false;
   String? serverError;
   Map<String, dynamic>? serverBot;
-  Map<String, dynamic>? serverPortfolio;
   List<Map<String, dynamic>> serverVariants = [];
   bool serverPricesFresh = false;
-
-  String serverMoney(dynamic value) {
-    final n = double.tryParse(value?.toString() ?? '');
-    return n == null || !n.isFinite ? '—' : money(n);
-  }
 
   Future<void> _refreshServer() async {
     if (!marketApi.isConfigured || loadingServer || !mounted) return;
@@ -89,14 +84,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
       final results = await Future.wait([
         marketApi.botStatus(),
         marketApi.liveMarketStatus(),
-        marketApi.paperPortfolio(),
       ]);
       if (!mounted) return;
       final leveraged = results[1]['leveraged_paper'];
       setState(() {
         serverBot = results[0];
         serverPricesFresh = results[1]['connected'] == true && (results[1]['last_quote'] as Map?)?['status'] == 'live';
-        serverPortfolio = results[2];
         serverVariants = ((leveraged is Map ? leveraged['variants'] : null) as List? ?? [])
             .whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
         serverError = null;
@@ -131,10 +124,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         Text('Bot: ${serverBot!['running'] == true ? 'GESTARTET' : 'GESTOPPT'}', style: const TextStyle(color: muted)),
       if (serverVariants.isNotEmpty)
         ...serverVariants.map((v) => PaperAccountCard(account: v, fresh: serverError == null && serverPricesFresh))
-      else if (serverPortfolio != null) ...[
-        Text('Serverguthaben: ${serverMoney(serverPortfolio!['cash_eur'])}', style: const TextStyle(fontWeight: FontWeight.w600)),
-        Text('Realisierter Gewinn/Verlust: ${serverMoney(serverPortfolio!['realized_pnl_eur'])} · Gebühren: ${serverMoney(serverPortfolio!['fees_paid_eur'])}', style: const TextStyle(color: muted, fontSize: 11)),
-      ],
+      else
+        const Text('Keine Hebel-Kontodaten verfügbar. Es wird kein Ersatzguthaben angezeigt.', style: TextStyle(color: muted)),
       TextButton(onPressed: _refreshServer, child: const Text('Serverstatus aktualisieren')),
     ]),
   );
@@ -283,6 +274,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (!marketApi.isConfigured)
       const Text('Kein Server konfiguriert. Manuelle Demo-Käufe findest du unter Märkte.', style: TextStyle(color: muted)),
     const Text('Die drei Hebelkonten sind voneinander unabhängige Testkonten. Ihre Guthaben sind nicht ein gemeinsames Anlagekapital.', style: TextStyle(color: muted, fontSize: 11)),
+    if (marketApi.isConfigured) const StrategyComparisonCard(),
     TextButton.icon(onPressed: () => setState(() => tab = 2), icon: const Icon(Icons.receipt_long), label: const Text('Handelshistorie ansehen')),
     TextButton.icon(onPressed: () => setState(() => tab = 3), icon: const Icon(Icons.settings), label: const Text('Bot-Einstellungen')),
     TextButton.icon(onPressed: () => setState(() => tab = 1), icon: const Icon(Icons.arrow_forward), label: const Text('Manuelles Demo-Konto unter Märkte')),
