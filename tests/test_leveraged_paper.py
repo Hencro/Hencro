@@ -104,3 +104,23 @@ def test_restart_intent_is_disabled_by_default_and_persists(tmp_path):
     assert PaperStateStore(db).should_resume() is True
     store.set_run_intent(False)
     assert PaperStateStore(db).should_resume() is False
+
+
+def test_dashboard_metrics_and_history_survive_restart(tmp_path):
+    from hencro.services.paper_state_store import PaperStateStore
+    store = PaperStateStore(tmp_path / "dashboard.sqlite3")
+    engine = LeveragedPaperEngine(store)
+    engine.step("buy", D("49999"), D("50001"), NOW)
+    snapshot = engine.snapshot()["variants"][0]
+    p = snapshot["position"]
+    assert D(p["notional_eur"]) == D(p["margin_eur"]) * 2
+    assert D(p["effective_account_leverage"]) < D("2")
+    assert p["opened_at"] == NOW.isoformat()
+    stop = D(p["stop"])
+    engine.step("hold", stop, stop + D("1"), NOW + timedelta(seconds=1))
+    restored = LeveragedPaperEngine(store).snapshot()["variants"][0]
+    trade = restored["recent_trades"][-1]
+    assert D(trade["fees_eur"]) > 0
+    assert trade["opened_at"] == NOW.isoformat()
+    assert restored["balance_history"][-1]["balance_eur"] == restored["balance_eur"]
+    assert abs(D(restored["net_pnl_eur"]) + D("0.5")) < D("0.000001")

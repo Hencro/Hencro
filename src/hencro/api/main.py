@@ -210,6 +210,8 @@ def get_live_market_status() -> dict:
     if quote:
         age = (datetime.now(timezone.utc) - datetime.fromisoformat(quote["received_at"])).total_seconds()
     status["quote_age_seconds"] = age
+    status["warmup"] = {"completed": min(len(_live_strategy.bars), 30), "required": 30,
+                        "ready": len(_live_strategy.bars) >= 30}
     status["connected"] = bool(status["connected"] and age is not None and 0 <= age <= 15)
     return {**status, "running": bot_state.running, "paper_only": True,
             "auto_resume_enabled": _auto_resume_enabled,
@@ -338,6 +340,8 @@ async def start_bot() -> BotRuntimeState:
     bot_state.strategy = "balanced_ema_rsi_atr"
     bot_state.next_check_at = None
     _live_strategy.reset()
+    _live_status["indicators"] = {}
+    _live_status["last_decision"] = None
     if _live_stream_task is None or _live_stream_task.done():
         _live_stream_stop = asyncio.Event()
         _live_stream_task = asyncio.create_task(_live_market_stream_loop())
