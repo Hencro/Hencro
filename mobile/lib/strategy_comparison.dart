@@ -68,3 +68,87 @@ class _StrategyComparisonCardState extends State<StrategyComparisonCard> {
     ],
   ]);
 }
+
+
+class ResearchComparisonCard extends StatefulWidget {
+  const ResearchComparisonCard({super.key});
+  @override
+  State<ResearchComparisonCard> createState() => _ResearchComparisonCardState();
+}
+
+class _ResearchComparisonCardState extends State<ResearchComparisonCard> {
+  final api = HencroApiClient();
+  int limit = 720;
+  int fee = 26;
+  bool busy = false;
+  String? error;
+  Map<String, dynamic>? result;
+  static const labels = {
+    'cash': 'Ohne Handel', 'baseline': 'Bisherige Trendstrategie',
+    'trend_cost': 'Trend + Kosten-/Marktfilter', 'trend_trailing': 'Trend + Trailing-Stop',
+    'breakout': 'Ausbruch', 'mean_reversion': 'Rückkehr zum Mittelwert',
+  };
+
+  Future<void> run() async {
+    if (busy) return;
+    setState(() { busy = true; error = null; result = null; });
+    try {
+      final data = await api.researchComparison(limit: limit, feeBps: fee);
+      if (mounted) setState(() => result = data);
+    } catch (e) {
+      if (mounted) setState(() => error = e.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  void dispose() { api.close(); super.dispose(); }
+
+  @override
+  Widget build(BuildContext context) => Card(
+    child: Padding(padding: const EdgeInsets.all(14), child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('STRATEGIEFORSCHUNG', style: TextStyle(fontWeight: FontWeight.w700)),
+        const Text('Unabhängige historische Simulationen mit 100 € und max. 2x Hebel. Keine Änderung der laufenden Konten.'),
+        const SizedBox(height: 8),
+        DropdownButtonFormField<int>(
+          initialValue: limit,
+          decoration: const InputDecoration(labelText: 'Maximale Anzahl Minutenkerzen'),
+          items: const [DropdownMenuItem(value: 720, child: Text('720 · bis zu 12 Std.')),
+            DropdownMenuItem(value: 1440, child: Text('1440 · bis zu 24 Std.')),
+            DropdownMenuItem(value: 2880, child: Text('2880 · bis zu 48 Std.'))],
+          onChanged: busy ? null : (v) => setState(() { limit = v!; result = null; }),
+        ),
+        DropdownButtonFormField<int>(
+          initialValue: fee,
+          decoration: const InputDecoration(labelText: 'Modellgebühr je Seite'),
+          items: const [DropdownMenuItem(value: 10, child: Text('0,10 %')),
+            DropdownMenuItem(value: 26, child: Text('0,26 % (bisher)')),
+            DropdownMenuItem(value: 40, child: Text('0,40 %'))],
+          onChanged: busy ? null : (v) => setState(() { fee = v!; result = null; }),
+        ),
+        const SizedBox(height: 8),
+        const Text('Längere Tests verwenden nur bereits archivierte Kerzen. Fehlende Daten werden nicht ergänzt. Gebühren sind Annahmen.'),
+        FilledButton.tonal(onPressed: busy ? null : run, child: Text(busy ? 'Test läuft …' : 'Forschungstest starten')),
+        if (busy) const LinearProgressIndicator(),
+        if (error != null) Text(error!, style: const TextStyle(color: Colors.orangeAccent)),
+        if (result != null) ...[
+          Text('${result!['candles']} Kerzen · ${paperTime(result!['from'])} – ${paperTime(result!['to'])}'),
+          for (final scenario in (result!['scenarios'] as List? ?? []).whereType<Map>()) ...[
+            const Divider(),
+            Text(scenario['path'] == 'open-high-low-close' ? 'Eröffnung – Hoch – Tief – Schluss' : 'Eröffnung – Tief – Hoch – Schluss'),
+            for (final row in (scenario['strategies'] as List? ?? []).whereType<Map>())
+              Padding(padding: const EdgeInsets.only(top: 8), child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(labels[row['strategy']] ?? row['strategy'].toString(), style: const TextStyle(fontWeight: FontWeight.bold)),
+                  Text('Netto ${paperFormat(row['net_return_pct'], suffix: ' %')} · ${row['closed_trades']} Abschlüsse · Max. Rückgang ${paperFormat(row['max_sampled_drawdown_pct'], suffix: ' %')}'),
+                  Text('Gebühren abgeschlossener Trades: ${paperFormat(row['closed_trade_fees_eur'], suffix: ' €')} · Offene Position: ${row['open_position'] == true ? 'Ja' : 'Nein'}'),
+                ])),
+          ],
+          const Text('Zwei synthetische Kerzenverläufe, fester Spread, keine Fundingkosten oder echte Tick-Ausführung. Keine automatische Strategieauswahl.', style: TextStyle(fontSize: 11)),
+        ],
+      ],
+    )),
+  );
+}
