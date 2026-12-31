@@ -32,6 +32,10 @@ String paperMessage(dynamic value) {
     'Paper bot stopped.': 'Paper-Bot gestoppt.',
     'Bot is stopped.': 'Bot ist gestoppt.',
     'Paper bot resumed after process restart.': 'Paper-Bot nach Serverneustart fortgesetzt.',
+    'Waiting for enough completed market candles. No order was placed.': 'Warte auf ausreichend abgeschlossene Marktkerzen. Keine Order ausgeführt.',
+    'Buy signal ignored because a paper position already exists.': 'Kaufsignal ignoriert: Es besteht bereits eine virtuelle Position.',
+    'Sell signal ignored because there is no paper position.': 'Verkaufssignal ignoriert: Keine virtuelle Position vorhanden.',
+    'Paper order simulated and added to the virtual portfolio. No real funds were used.': 'Simulierte Order zum virtuellen Portfolio hinzugefügt. Kein echtes Geld verwendet.',
     'Strategy signal: hold. No order was placed.': 'Signal: Abwarten. Keine Order ausgeführt.',
     'No last-trade price in quote.': 'Kein letzter Handelspreis verfügbar.',
     'Missing bid/ask.': 'Geld- oder Briefkurs fehlt.',
@@ -47,6 +51,13 @@ String paperMessage(dynamic value) {
   };
   if (s.startsWith('Quote rejected: market data status is ')) {
     return 'Kursupdate verworfen: Marktdaten nicht aktuell.';
+  }
+  final simulated = RegExp(r'^Paper (buy|sell) order simulated for (.+)\.$').firstMatch(s);
+  if (simulated != null) {
+    return 'Virtuelle ${simulated[1] == 'buy' ? 'Kauforder' : 'Verkaufsorder'} für ${simulated[2]} ausgeführt.';
+  }
+  if (s.startsWith('Risk gate blocked the order:')) {
+    return 'Risikoprüfung hat die Order blockiert. Details: ${s.substring('Risk gate blocked the order:'.length).trim()}';
   }
   return messages[s] ?? s;
 }

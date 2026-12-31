@@ -56,8 +56,8 @@ void main() {
     // The expanded strategy details move the mode controls below the fold.
     await tester.scrollUntilVisible(find.text('Handelsmodus'), 180, scrollable: find.byType(Scrollable).first);
     expect(find.text('Handelsmodus'), findsOneWidget);
-    expect(find.text('Assisted'), findsOneWidget);
-    expect(find.text('Automatic'), findsOneWidget);
+    expect(find.text('Unterstützt'), findsOneWidget);
+    expect(find.text('Automatisch'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }
