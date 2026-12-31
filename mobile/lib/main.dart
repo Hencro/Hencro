@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'services/api_client.dart';
 import 'paper_details.dart';
+import 'owner_login.dart';
 
 void main() => runApp(const HencroApp());
 
@@ -44,7 +45,9 @@ class HencroApp extends StatelessWidget {
     theme: ThemeData(brightness: Brightness.dark, scaffoldBackgroundColor: bg,
       colorScheme: const ColorScheme.dark(primary: green, surface: panel, secondary: Color(0xFF79A9FF)),
       useMaterial3: true, fontFamily: 'Roboto'),
-    home: const DashboardScreen(),
+    home: HencroApiClient.baseUrl.trim().isEmpty ? const DashboardScreen() :
+      ValueListenableBuilder<bool>(valueListenable: HencroApiClient.authenticated,
+        builder: (_, authenticated, child) => authenticated ? const DashboardScreen() : const OwnerLogin()),
   );
 }
 
@@ -347,6 +350,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget settings() => ListView(padding: const EdgeInsets.fromLTRB(20, 14, 20, 28), children: [
     header(), const SizedBox(height: 25),
     const Text('Einstellungen', style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold)),
+    if (HencroApiClient.authenticated.value) ...[
+      const SizedBox(height: 10),
+      OutlinedButton.icon(onPressed: HencroApiClient.signOut, icon: const Icon(Icons.logout), label: const Text('Abmelden')),
+      const Text('Abmelden beendet nur den App-Zugriff, nicht den Serverbot.', style: TextStyle(color: muted, fontSize: 11)),
+    ],
     const SizedBox(height: 14),
     const ApiConnectionCard(),
     const SizedBox(height: 12),
