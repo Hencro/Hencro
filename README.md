@@ -34,10 +34,37 @@ See [docs/architecture.md](docs/architecture.md) for the target design and deliv
 
 ## Development status
 
-The repository currently contains a small FastAPI paper-trading foundation and a Flutter demo UI. The UI's market prices are placeholders, the bot switch is local demo state, portfolio state is in-memory, and there is no production authentication or live broker connection.
+The current preview runs a BTC/EUR paper-only bot with independent simulated 2x/3x/5x accounts and SQLite checkpoints. Other instruments and the local portfolio remain demo-only. There is no live broker connection.
 
 ## Quality checks
 
 - Python backend tests: GitHub Actions
 - Flutter analysis and widget tests: GitHub Actions
 - Flutter web build and GitHub Pages deployment: GitHub Actions
+
+
+## Private owner access and Render deployment
+
+Set `HENCRO_ACCESS_KEY` in Render Environment **before deploying** this version.
+Generate a unique, random 32–128 character key with a password manager using
+letters, digits, hyphens and underscores. Do not commit the key, pass it in
+a URL, or share it in chat. The deployed API denies all private requests
+when the key is missing or invalid. Only GET /health remains public.
+The web app verifies the key over HTTPS and holds it only in memory until
+logout or reload. Each authorized request carries the key in the Authorization
+header. This is single-owner access, not multi-user authentication or MFA.
+Use trusted devices; rotating the Render key invalidates the old key.
+
+Set `HENCRO_PAPER_DB=/var/data/hencro_paper.sqlite3` after attaching the
+persistent disk at /var/data. Keep `HENCRO_PAPER_AUTO_RESUME=false` (default)
+until authorized and unauthorized API access and checkpoint recovery have
+been verified against the deployed service. For optional recovery, set it
+to true, deploy, sign in, and explicitly start the paper bot once. The
+database stores start/stop intent; a clean process restart should resume
+only previously armed paper trading. Stop explicitly to disarm. The
+server must be single-instance, and any host outage interrupts quote
+processing and simulated protective exits. No real orders are supported.
+
+Public status monitors must use /health without a key. Private monitoring
+requires separately secured credentials; never expose the owner key in
+a public client configuration or automation prompt.
