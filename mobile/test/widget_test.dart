@@ -9,7 +9,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(const HencroApp());
-    await tester.scrollUntilVisible(find.text('SCHNELLSTART'), 120, scrollable: find.byType(Scrollable).first);
+    await tester.scrollUntilVisible(find.text('Handelshistorie ansehen'), 120, scrollable: find.byType(Scrollable).first);
     expect(tester.takeException(), isNull);
   });
 
@@ -22,10 +22,11 @@ void main() {
     await tester.pumpWidget(const HencroApp());
     expect(find.text('HENCRO'), findsOneWidget);
     expect(find.text('SERVER-PAPER-TRADING'), findsOneWidget);
-    expect(find.text('LOKALER DEMO-PORTFOLIO-WERT'), findsOneWidget);
+    expect(find.text('LOKALER DEMO-PORTFOLIO-WERT'), findsNothing);
+    expect(find.text('100,00 €'), findsNothing);
     expect(find.text('PAPER'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('SCHNELLSTART'), 150, scrollable: find.byType(Scrollable).first);
-    expect(find.text('SCHNELLSTART'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Handelshistorie ansehen'), 150, scrollable: find.byType(Scrollable).first);
+    expect(find.text('Handelshistorie ansehen'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -38,9 +39,11 @@ void main() {
     await tester.pumpWidget(const HencroApp());
     await tester.tap(find.text('Märkte').last);
     await tester.pumpAndSettle();
-    expect(find.text('Bitcoin'), findsOneWidget);
+    expect(find.text('MANUELLES DEMO-KONTO'), findsOneWidget);
+    expect(find.textContaining('Lokaler Kontowert: 100,00 €'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Apple'), 180, scrollable: find.byType(Scrollable).first);
     expect(find.text('Apple'), findsOneWidget);
-    expect(find.text('Kaufen').first, findsOneWidget);
+    expect(find.text('Kaufen'), findsWidgets);
   });
 
   testWidgets('settings show paper mode and backend connection state', (tester) async {
@@ -56,8 +59,8 @@ void main() {
     // The expanded strategy details move the mode controls below the fold.
     await tester.scrollUntilVisible(find.text('Handelsmodus'), 180, scrollable: find.byType(Scrollable).first);
     expect(find.text('Handelsmodus'), findsOneWidget);
-    expect(find.text('Assisted'), findsOneWidget);
-    expect(find.text('Automatic'), findsOneWidget);
+    expect(find.text('Unterstützt'), findsOneWidget);
+    expect(find.text('Automatisch'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }
