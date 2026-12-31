@@ -75,6 +75,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   String? serverError;
   Map<String, dynamic>? serverBot;
   List<Map<String, dynamic>> serverVariants = [];
+  List<Map<String, dynamic>> strategyAccounts = [];
+  String? labStartedAt;
   bool serverPricesFresh = false;
 
   Future<void> _refreshServer() async {
@@ -87,11 +89,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ]);
       if (!mounted) return;
       final leveraged = results[1]['leveraged_paper'];
+      final lab = results[1]['strategy_lab'];
       setState(() {
         serverBot = results[0];
         serverPricesFresh = results[1]['connected'] == true && (results[1]['last_quote'] as Map?)?['status'] == 'live';
         serverVariants = ((leveraged is Map ? leveraged['variants'] : null) as List? ?? [])
             .whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        strategyAccounts = ((lab is Map ? lab['accounts'] : null) as List? ?? [])
+            .whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        labStartedAt = lab is Map ? lab['started_at']?.toString() : null;
         serverError = null;
       });
     } catch (e) {
@@ -142,7 +148,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         child: Text('${paperTime(r['timestamp'])} · ${paperMessage(r['message'] ?? r['event'])}', style: const TextStyle(color: muted, fontSize: 11)),
       )),
       const SizedBox(height: 15),
-      PaperTradeHistory(accounts: serverVariants),
+      PaperTradeHistory(accounts: [...serverVariants, ...strategyAccounts]),
       const SizedBox(height: 15),
       const Divider(),
       const SizedBox(height: 10),
@@ -268,8 +274,27 @@ class _DashboardScreenState extends State<DashboardScreen> {
     const SizedBox(width: 8), pill('PAPER', green),
   ]);
 
+  Widget strategyLabOverview() => Container(
+    padding: const EdgeInsets.all(14),
+    decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(15)),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const Text('STRATEGIELABOR', style: TextStyle(fontWeight: FontWeight.w700)),
+      const SizedBox(height: 8),
+      const Text('Drei unabhängige Testkonten mit je 100 € Startkapital, maximal 2x Hebel und identischen Risikogrenzen. Kein Echtgeld.', style: TextStyle(color: muted, fontSize: 11)),
+      if (labStartedAt != null) Text('Testbeginn: ${paperTime(labStartedAt)}', style: const TextStyle(color: muted)),
+      if (serverError != null) const Text('Letzter bekannter Stand – nicht aktuell.', style: TextStyle(color: Colors.orange)),
+      if (strategyAccounts.isEmpty)
+        const Text('Noch keine Strategiekonten verfügbar.', style: TextStyle(color: muted))
+      else
+        ...strategyAccounts.map((a) => PaperAccountCard(account: a, fresh: serverError == null && serverPricesFresh)),
+      const SizedBox(height: 8),
+      const Text('Die bisherigen Hebelkonten haben einen früheren Testbeginn. Renditen sind erst über denselben Zeitraum sinnvoll vergleichbar.', style: TextStyle(color: muted, fontSize: 11)),
+    ]),
+  );
+
   Widget dashboard() => ListView(padding: const EdgeInsets.fromLTRB(20, 14, 20, 28), children: [
     header(), const SizedBox(height: 20),
+    if (marketApi.isConfigured) ...[strategyLabOverview(), const SizedBox(height: 16)],
     serverOverview(), const SizedBox(height: 22),
     if (!marketApi.isConfigured)
       const Text('Kein Server konfiguriert. Manuelle Demo-Käufe findest du unter Märkte.', style: TextStyle(color: muted)),

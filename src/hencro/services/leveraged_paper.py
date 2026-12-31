@@ -46,7 +46,7 @@ class Account:
         direction = D(1) if p.side == "long" else D(-1)
         return direction * (price - p.entry) * p.quantity - FEE * (price + p.entry) * p.quantity
 
-    def step(self, signal: str, bid: D, ask: D, now: datetime, stop_fraction: D = STOP, *, entry_allowed: bool = True) -> str | None:
+    def step(self, signal: str, bid: D, ask: D, now: datetime, stop_fraction: D = STOP, *, entry_allowed: bool = True, cooldown_seconds: int = COOLDOWN) -> str | None:
         if not (ZERO < bid <= ask):
             return None
         day = now.astimezone(timezone.utc).date().isoformat()
@@ -87,7 +87,7 @@ class Account:
             return None
         if not entry_allowed or signal not in {"buy", "sell"} or self.balance <= ZERO:
             return None
-        if self.last_close and (now - self.last_close).total_seconds() < COOLDOWN:
+        if self.last_close and (now - self.last_close).total_seconds() < cooldown_seconds:
             return None
         if (ask - bid) / ((ask + bid) / 2) > D("0.0025"):
             return None
@@ -215,9 +215,9 @@ class LeveragedPaperEngine:
         return {"version": 1, "accounts": records}
 
     @staticmethod
-    def _restore(checkpoint: dict) -> list[Account]:
+    def _restore(checkpoint: dict, expected_leverages: tuple[int, ...] = (2, 3, 5)) -> list[Account]:
         records = checkpoint["accounts"]
-        if [r["leverage"] for r in records] != [2, 3, 5]:
+        if tuple(r["leverage"] for r in records) != expected_leverages:
             raise ValueError("Invalid paper account set")
         accounts = []
         for raw in records:

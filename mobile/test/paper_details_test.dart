@@ -30,4 +30,18 @@ void main() {
     expect(find.text('3x · Virtuelles Konto'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+  testWidgets('strategy accounts have distinct labels and translated events', (tester) async {
+    expect(paperMessage('Strategielabor Konservativ: stop_loss'), 'Konservativ · Stop-Loss');
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: PaperAccountCard(account: {
+        'strategy_label': 'Konservativ', 'leverage': 2, 'balance_eur': '100',
+        'equity_eur': '100', 'profile': {'cooldown': 300, 'confirm_exit': 2},
+        'decision': {'signal': 'hold', 'reason': 'Aufwärmphase'},
+      }),
+    ))));
+    expect(find.text('Konservativ · max. 2x'), findsOneWidget);
+    expect(find.textContaining('Handelspause: 300 Sek.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
 }

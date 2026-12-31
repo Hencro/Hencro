@@ -23,6 +23,8 @@ String paperTime(dynamic value) {
 
 String paperMessage(dynamic value) {
   final s = value?.toString() ?? 'Keine Meldung';
+  final lab = RegExp(r'^Strategielabor (Konservativ|Ausgewogen|Dynamisch): (\w+)$').firstMatch(s);
+  if (lab != null) return '${lab[1]} · ${paperReason(lab[2])}';
   final warmup = RegExp(r'^Collecting completed minute bars \((\d+)/(\d+)\)\.?$').firstMatch(s);
   if (warmup != null) return 'Sammle Minutenkerzen (${warmup[1]}/${warmup[2]}).';
   final event = RegExp(r'^Paper (\d+)x: (\w+)$').firstMatch(s);
@@ -128,7 +130,13 @@ class PaperAccountCard extends StatelessWidget {
       margin: const EdgeInsets.only(top: 8), padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(color: _panel, borderRadius: BorderRadius.circular(12)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('${account['leverage']}x · Virtuelles Konto', style: const TextStyle(fontWeight: FontWeight.bold)),
+        Text(account['strategy_label'] == null
+          ? '${account['leverage']}x · Virtuelles Konto'
+          : '${account['strategy_label']} · max. ${account['leverage']}x', style: const TextStyle(fontWeight: FontWeight.bold)),
+        if (account['profile'] is Map)
+          Text('Handelspause: ${(paperNumber(account['profile']['cooldown']) ?? 0).toInt()} Sek. · Gegenrichtung: ${account['profile']['confirm_exit']} bestätigte Minutenkerze(n)', style: const TextStyle(color: _muted, fontSize: 11)),
+        if (account['decision'] is Map)
+          Text('Signal: ${paperSignal(account['decision']['signal']?.toString() ?? 'hold')} · ${account['decision']['reason'] ?? ''}', style: const TextStyle(color: _muted, fontSize: 11)),
         Text(paperFormat(account['balance_eur'], suffix: ' €'), style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
         Text('Realisierter Kontostand · ${account['closed_trades'] ?? 0} abgeschlossene Trades', style: const TextStyle(color: _muted, fontSize: 11)),
         Text('Kontowert: ${fresh || position == null ? paperFormat(account['equity_eur'], suffix: ' €') : '— (Kurs nicht aktuell)'}'),
@@ -188,7 +196,7 @@ class PaperTradeHistory extends StatelessWidget {
     final records = <Map<String, dynamic>>[];
     for (final a in accounts) {
       for (final t in (a['recent_trades'] as List? ?? []).whereType<Map>()) {
-        records.add({...Map<String, dynamic>.from(t), 'leverage': a['leverage']});
+        records.add({...Map<String, dynamic>.from(t), 'leverage': a['leverage'], 'strategy_label': a['strategy_label']});
       }
     }
     records.sort((a, b) => (b['closed_at']?.toString() ?? '').compareTo(a['closed_at']?.toString() ?? ''));
@@ -201,7 +209,7 @@ class PaperTradeHistory extends StatelessWidget {
           margin: const EdgeInsets.only(top: 8), padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(color: _panel, borderRadius: BorderRadius.circular(10)),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('BTC/EUR · ${t['leverage']}x · ${t['side'] == 'long' ? 'LONG' : 'SHORT'}', style: const TextStyle(fontWeight: FontWeight.w700)),
+            Text('BTC/EUR · ${t['strategy_label'] ?? 'Hebelvergleich'} · ${t['leverage']}x · ${t['side'] == 'long' ? 'LONG' : 'SHORT'}', style: const TextStyle(fontWeight: FontWeight.w700)),
             Text('Nettoergebnis: ${paperFormat(pnl, suffix: ' €')}', style: TextStyle(color: pnl == null ? _muted : pnl >= 0 ? _green : Colors.redAccent, fontWeight: FontWeight.w600)),
             Text('Eröffnet: ${paperTime(t['opened_at'])} · Geschlossen: ${paperTime(t['closed_at'])}'),
             Text('Einstieg: ${paperFormat(t['entry'], suffix: ' €')} · Ausstieg: ${paperFormat(t['exit'], suffix: ' €')}'),
