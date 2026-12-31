@@ -163,6 +163,17 @@ class HencroApiClient {
     return jsonDecode(result.body) as Map<String, dynamic>;
   }
 
+  Future<Map<String, dynamic>> researchComparison({required int limit, required int feeBps}) async {
+    await syncKraken(interval: '1m', limit: 720);
+    final result = await _client.post(
+      _uri('/api/v1/backtests/research', {'limit': '$limit', 'fee_bps': '$feeBps', 'spread_bps': '5'}),
+    ).timeout(const Duration(seconds: 90));
+    if (result.statusCode != 200) {
+      throw Exception('Forschungstest fehlgeschlagen (${result.statusCode}).');
+    }
+    return jsonDecode(result.body) as Map<String, dynamic>;
+  }
+
   void close() => _client.close();
 }
 
