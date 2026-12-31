@@ -152,6 +152,17 @@ class HencroApiClient {
     return jsonDecode(result.body) as Map<String, dynamic>;
   }
 
+  Future<Map<String, dynamic>> compareCostFilter() async {
+    await syncKraken(interval: '1m', limit: 720);
+    final result = await _client.post(
+      _uri('/api/v1/backtests/compare-cost-filter', {'limit': '720', 'spread_bps': '5'}),
+    ).timeout(const Duration(seconds: 45));
+    if (result.statusCode != 200) {
+      throw Exception('Strategievergleich fehlgeschlagen (${result.statusCode}).');
+    }
+    return jsonDecode(result.body) as Map<String, dynamic>;
+  }
+
   void close() => _client.close();
 }
 
