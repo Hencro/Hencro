@@ -24,6 +24,7 @@ class Position:
     stop: D
     target: D
     planned_loss: D
+    opened_at: str | None = None
 
 
 @dataclass
@@ -74,6 +75,10 @@ class Account:
                     "quantity": str(p.quantity), "net_pnl_eur": str(realized),
                     "model_pnl_before_balance_floor_eur": str(pnl),
                     "reason": reason, "closed_at": now.isoformat(),
+                    "opened_at": p.opened_at, "fees_eur": str(FEE * (price + p.entry) * p.quantity),
+                    "balance_after_eur": str(self.balance),
+                    "notional_eur": str(p.entry * p.quantity), "margin_eur": str(p.margin),
+                    "planned_loss_eur": str(p.planned_loss),
                 })
                 self.trades = self.trades[-100:]
                 self.position = None
@@ -111,22 +116,33 @@ class Account:
             return None
         self.position = Position("long" if long else "short", entry, quantity,
                                  entry * quantity / leverage, stop, target,
-                                 quantity * loss_per_unit)
+                                 quantity * loss_per_unit, now.isoformat())
         return "opened"
 
     def snapshot(self, bid: D | None = None, ask: D | None = None) -> dict:
         p = self.position
         mark = (bid if p and p.side == "long" else ask) if p else None
         pnl = self._pnl(mark) if mark is not None else None
+        equity = self.balance + pnl if pnl is not None else self.balance if p is None else None
         return {
             "leverage": self.leverage, "balance_eur": str(self.balance),
             "equity_eur": str(self.balance + pnl) if pnl is not None else
                           (str(self.balance) if p is None else None),
+            "realized_pnl_eur": str(self.balance - INITIAL),
+            "net_pnl_eur": str(equity - INITIAL) if equity is not None else None,
+            "return_pct": str((equity / INITIAL - 1) * 100) if equity is not None else None,
+            "balance_history": [{"time": t["closed_at"], "balance_eur": t["balance_after_eur"]}
+                                for t in self.trades if "balance_after_eur" in t],
             "day_realized_losses_eur": str(self.day_losses),
             "closed_trades": self.total_trades,
             "position": None if p is None else {
                 "side": p.side, "entry": str(p.entry), "quantity": str(p.quantity),
                 "margin_eur": str(p.margin), "stop": str(p.stop),
+                "opened_at": p.opened_at,
+                "notional_eur": str(p.entry * p.quantity),
+                "margin_utilization_pct": str(p.margin / self.balance * 100) if self.balance > ZERO else None,
+                "effective_account_leverage": str(p.entry * p.quantity / self.balance) if self.balance > ZERO else None,
+                "planned_target_net_eur": str(p.planned_loss * 2),
                 "target": str(p.target), "planned_loss_eur": str(p.planned_loss),
                 "unrealized_net_pnl_eur": str(pnl) if pnl is not None else None,
             },
@@ -155,7 +171,7 @@ class LeveragedPaperEngine:
             record["last_close"] = account.last_close.isoformat() if account.last_close else None
             if account.position is not None:
                 record["position"] = {
-                    key: str(value) for key, value in asdict(account.position).items()
+                    key: str(value) if isinstance(value, D) else value for key, value in asdict(account.position).items()
                 }
             records.append(record)
         return {"version": 1, "accounts": records}
