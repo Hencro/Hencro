@@ -93,3 +93,14 @@ def test_checkpoint_failure_never_publishes_uncommitted_trade(tmp_path, monkeypa
     with pytest.raises(OSError):
         engine.step("buy", D("49999"), D("50001"), NOW)
     assert all(a.position is None and a.balance == D("100") for a in engine.accounts)
+
+
+def test_restart_intent_is_disabled_by_default_and_persists(tmp_path):
+    from hencro.services.paper_state_store import PaperStateStore
+    db = tmp_path / "paper.sqlite3"
+    store = PaperStateStore(db)
+    assert store.should_resume() is False
+    store.set_run_intent(True)
+    assert PaperStateStore(db).should_resume() is True
+    store.set_run_intent(False)
+    assert PaperStateStore(db).should_resume() is False
