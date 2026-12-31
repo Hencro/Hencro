@@ -2,13 +2,14 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from fastapi.testclient import TestClient
+from conftest import TEST_ACCESS_KEY
 
 from hencro.api import main
 from hencro.domain.market_data import Candle
 from hencro.services.candle_store import CandleStore
 
 
-client = TestClient(main.app)
+client = TestClient(main.app, headers={"Authorization": "Bearer " + TEST_ACCESS_KEY})
 
 
 def test_kraken_sync_persists_completed_candles(tmp_path, monkeypatch):
