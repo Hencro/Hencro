@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from hencro.domain.instruments import AssetClass, INSTRUMENT_CATALOG, Instrument
 from hencro.domain.market_data import MarketDataStatus
 from hencro.domain.backtest_request import BacktestRequest
-from hencro.domain.bot import BotRuntimeState, BotTickRequest
+from hencro.domain.bot import BotActivity, BotRuntimeState, BotTickRequest
 from hencro.domain.models import (
     Environment,
     ModeSettings,
@@ -21,12 +21,15 @@ from hencro.domain.models import (
     TradingMode,
 )
 from hencro.services.backtesting import SmaCrossStrategy, run_backtest
+from hencro.services.balanced_replay import replay_balanced
 from hencro.services.candle_store import CandleStore
 from hencro.services.paper_broker import simulate_order
 from hencro.services.paper_bot import evaluate_latest_candle
 from hencro.services.kraken_market_data import KrakenMarketDataError, fetch_kraken_ohlc
 from hencro.services.kraken_stream import BalancedTickStrategy, stream_kraken_btc_eur
 from hencro.services.portfolio import PaperPortfolio
+from hencro.services.leveraged_paper import LeveragedPaperEngine
+from hencro.services.paper_state_store import PaperStateStore
 from hencro.services.risk import evaluate_order
 
 BOT_INTERVAL = timedelta(hours=1)
@@ -36,8 +39,21 @@ BOT_INTERVAL = timedelta(hours=1)
 async def lifespan(_: FastAPI):
     task = asyncio.create_task(_bot_scheduler_loop())
     try:
+        if _auto_resume_enabled and _paper_store.should_resume():
+            settings.mode = TradingMode.AUTOMATIC
+            await start_bot()
+            _record_bot_activity("resumed", "Paper bot resumed after process restart.")
         yield
     finally:
+        bot_state.running = False
+        _live_stream_stop.set()
+        if (_live_stream_task is not None and not _live_stream_task.done()
+                and _live_stream_task.get_loop() is asyncio.get_running_loop()):
+            _live_stream_task.cancel()
+            try:
+                await _live_stream_task
+            except asyncio.CancelledError:
+                pass
         task.cancel()
         try:
             await task
@@ -77,11 +93,14 @@ _live_stream_task: asyncio.Task | None = None
 _live_stream_stop = asyncio.Event()
 _live_strategy = BalancedTickStrategy()
 _live_order_lock = threading.Lock()
+_paper_store = PaperStateStore(os.getenv("HENCRO_PAPER_DB", "hencro_paper.sqlite3"))
+_auto_resume_enabled = os.getenv("HENCRO_PAPER_AUTO_RESUME", "false").strip().lower() == "true"
+_leveraged_engine = LeveragedPaperEngine(_paper_store)
 _live_status: dict = {
     "connected": False,
     "last_quote": None,
     "last_decision": None,
-    "strategy": "balanced_ema_momentum",
+    "strategy": "balanced_ema_rsi_atr",
     "analysis": "each_quote",
     "paper_config": {
         "symbol": "BTC/EUR",
@@ -115,6 +134,8 @@ def set_mode(
         raise HTTPException(422, "Provide mode as a query parameter or JSON string.")
     if settings.environment is Environment.LIVE:
         raise HTTPException(403, "Live mode changes require the protected live-trading workflow.")
+    if selected_mode is not TradingMode.AUTOMATIC and _auto_resume_enabled:
+        _paper_store.set_run_intent(False)
     settings.mode = selected_mode
     return settings
 
@@ -183,7 +204,16 @@ def get_bot_status() -> BotRuntimeState:
 
 @app.get("/api/v1/market-data/live/status")
 def get_live_market_status() -> dict:
-    return {**_live_status, "running": bot_state.running, "paper_only": True}
+    status = dict(_live_status)
+    quote = status.get("last_quote")
+    age = None
+    if quote:
+        age = (datetime.now(timezone.utc) - datetime.fromisoformat(quote["received_at"])).total_seconds()
+    status["quote_age_seconds"] = age
+    status["connected"] = bool(status["connected"] and age is not None and 0 <= age <= 15)
+    return {**status, "running": bot_state.running, "paper_only": True,
+            "auto_resume_enabled": _auto_resume_enabled,
+            "leveraged_paper": get_leveraged_paper()}
 
 
 async def _on_live_quote(quote) -> None:
@@ -201,6 +231,7 @@ async def _on_live_quote(quote) -> None:
     if not bot_state.running or settings.mode is not TradingMode.AUTOMATIC:
         return
     signal, rationale = _live_strategy.evaluate(quote)
+    _live_status["indicators"] = dict(_live_strategy.indicators)
     _live_status["last_decision"] = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "signal": signal,
@@ -210,40 +241,37 @@ async def _on_live_quote(quote) -> None:
     bot_state.last_check_at = datetime.now(timezone.utc)
     bot_state.last_signal = signal
     bot_state.last_message = rationale
-    if signal == "hold":
+    if settings.environment is not Environment.PAPER or quote.bid is None or quote.ask is None:
         return
-    now = datetime.now(timezone.utc)
-    if _live_strategy.last_order_at and (now - _live_strategy.last_order_at).total_seconds() < 60:
-        bot_state.last_message = "Cooldown active: no paper order for 60 seconds after a fill."
-        return
+    # Protective exits run even when the signal is hold or the spread is wide.
     with _live_order_lock:
-        current_position = portfolio.positions.get("BTC/EUR")
-        held = current_position.quantity if current_position else Decimal("0")
-        if signal == "buy" and held > 0:
-            bot_state.last_message = "Buy signal ignored: a BTC/EUR paper position already exists."
+        try:
+            events = _leveraged_engine.step(signal, quote.bid, quote.ask, datetime.now(timezone.utc),
+                                            _live_strategy.stop_fraction)
+        except Exception as exc:
+            bot_state.running = False
+            bot_state.last_message = "Paper checkpoint/engine failure: trading paused."
+            _live_status["last_error"] = f"{type(exc).__name__}: {exc}"
+            _record_bot_activity("error", bot_state.last_message)
+            _live_stream_stop.set()
+            if _auto_resume_enabled:
+                try:
+                    _paper_store.set_run_intent(False)
+                except Exception:
+                    _record_bot_activity("error", "Could not disarm stored restart intent; inspect database before restarting.")
             return
-        if signal == "sell" and held <= 0:
-            bot_state.last_message = "Sell signal ignored: no BTC/EUR paper position exists."
-            return
-        price = quote.ask if signal == "buy" and quote.ask else quote.bid if signal == "sell" and quote.bid else quote.last
-        if price is None:
-            return
-        quantity = Decimal("50") / price if signal == "buy" else held
-        proposal = OrderProposal(
-            symbol="BTC/EUR", side=signal, quantity=float(quantity), reference_price=float(price),
-            rationale=f"Live Kraken ticker; balanced EMA9/EMA21 + momentum. {rationale} Paper only."
-        )
-        decision = evaluate_order(proposal, risk_limits)
-        if not decision.allowed:
-            bot_state.last_message = f"Risk gate blocked live-tick paper order: {decision.reason}"
-            _record_bot_activity("risk_blocked", bot_state.last_message, signal)
-            return
-        result = _execute_paper_order(proposal)
-        _live_strategy.last_order_at = now
-        bot_state.simulated_orders += 1
-        bot_state.last_message = f"Paper {signal} simulated from live BTC/EUR ticker."
-        _record_bot_activity("paper_order", bot_state.last_message, signal)
-        _live_status["last_order"] = result.model_dump(mode="json")
+        for event in events:
+            message = f"Paper {event['leverage']}x: {event['event']}"
+            _record_bot_activity("leveraged_paper", message, signal)
+        if events:
+            _live_status["last_leveraged_events"] = events
+            bot_state.simulated_orders += len(events)
+
+
+@app.get("/api/v1/bot/leveraged-paper")
+def get_leveraged_paper() -> dict:
+    with _live_order_lock:
+        return _leveraged_engine.snapshot()
 
 
 async def _live_market_stream_loop() -> None:
@@ -255,12 +283,12 @@ async def _live_market_stream_loop() -> None:
 
 
 def _record_bot_activity(event: str, message: str, signal: str | None = None) -> None:
-    bot_state.activity.append({
-        "timestamp": datetime.now(timezone.utc),
-        "event": event,
-        "signal": signal,
-        "message": message,
-    })
+    bot_state.activity.append(BotActivity(
+        timestamp=datetime.now(timezone.utc),
+        event=event,
+        signal=signal,
+        message=message,
+    ))
     bot_state.activity = bot_state.activity[-50:]
 
 
@@ -289,19 +317,30 @@ def _scheduled_bot_check() -> None:
 
 @app.post("/api/v1/bot/start")
 async def start_bot() -> BotRuntimeState:
-    global _live_stream_task
+    global _live_stream_task, _live_stream_stop
     if settings.environment is not Environment.PAPER:
         raise HTTPException(403, "The bot is restricted to paper trading.")
     if settings.mode is not TradingMode.AUTOMATIC:
         raise HTTPException(409, "Select automatic mode before starting the paper bot.")
+    if _auto_resume_enabled:
+        _paper_store.set_run_intent(True)
+    if bot_state.running and _live_stream_task is not None and not _live_stream_task.done():
+        return bot_state
+    if (_live_stream_task is not None and not _live_stream_task.done()
+            and _live_stream_task.get_loop() is asyncio.get_running_loop()):
+        _live_stream_task.cancel()
+        try:
+            await _live_stream_task
+        except asyncio.CancelledError:
+            pass
     bot_state.running = True
     bot_state.interval = "tick"
+    bot_state.strategy = "balanced_ema_rsi_atr"
     bot_state.next_check_at = None
-    _live_strategy.prices.clear()
-    _live_strategy.last_order_at = None
-    _live_stream_stop.clear()
+    _live_strategy.reset()
     if _live_stream_task is None or _live_stream_task.done():
-        _live_stream_task = asyncio.get_running_loop().create_task(_live_market_stream_loop())
+        _live_stream_stop = asyncio.Event()
+        _live_stream_task = asyncio.create_task(_live_market_stream_loop())
     bot_state.last_message = "Paper bot started. Waiting for live Kraken BTC/EUR ticker updates."
     _record_bot_activity("started", bot_state.last_message)
     return bot_state
@@ -310,8 +349,21 @@ async def start_bot() -> BotRuntimeState:
 @app.post("/api/v1/bot/stop")
 async def stop_bot() -> BotRuntimeState:
     bot_state.running = False
+    if _auto_resume_enabled:
+        try:
+            _paper_store.set_run_intent(False)
+        except Exception as exc:
+            _live_stream_stop.set()
+            raise HTTPException(503, "Paper bot paused; persistent restart intent could not be cleared.") from exc
     bot_state.next_check_at = None
     _live_stream_stop.set()
+    if (_live_stream_task is not None and not _live_stream_task.done()
+            and _live_stream_task.get_loop() is asyncio.get_running_loop()):
+        _live_stream_task.cancel()
+        try:
+            await _live_stream_task
+        except asyncio.CancelledError:
+            pass
     bot_state.last_message = "Paper bot stopped."
     _record_bot_activity("stopped", bot_state.last_message)
     return bot_state
@@ -327,7 +379,9 @@ def tick_bot(request: BotTickRequest) -> dict:
         raise HTTPException(409, "Automatic mode is required for bot ticks.")
     now = datetime.now(timezone.utc)
     bot_state.last_check_at = now
-    bot_state.next_check_at = now + BOT_INTERVAL
+    # Manual candle tests stay separate from the live leveraged strategy.
+    if bot_state.interval != "tick":
+        bot_state.next_check_at = now + BOT_INTERVAL
     try:
         candles = candle_store.get(request.instrument_id, request.interval, limit=max(500, request.slow_period + 2))
         signal = evaluate_latest_candle(candles, fast_period=request.fast_period, slow_period=request.slow_period)
@@ -370,6 +424,20 @@ def tick_bot(request: BotTickRequest) -> dict:
     bot_state.simulated_orders += 1
     bot_state.last_message = f"Paper {signal.signal} order simulated for {signal.symbol}."
     return {"status": "simulated", "signal": signal.signal, "bot": bot_state.model_dump(), "order": result.model_dump(mode="json")}
+
+@app.post("/api/v1/backtests/balanced")
+def create_balanced_backtest(limit: int = 720, spread_bps: int = 5) -> dict:
+    """Replay stored completed one-minute candles without modifying live accounts."""
+    if not 31 <= limit <= 10000 or not 0 <= spread_bps <= 25:
+        raise HTTPException(422, "limit must be 31..10000; spread_bps must be 0..25.")
+    candles = candle_store.get("crypto:btc-eur", "1m", limit=limit)
+    now = datetime.now(timezone.utc)
+    candles = [c for c in candles if c.closed_at <= now]
+    try:
+        return replay_balanced(candles, spread_bps)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
 
 @app.post("/api/v1/backtests/sma")
 def create_sma_backtest(request: BacktestRequest) -> dict:
