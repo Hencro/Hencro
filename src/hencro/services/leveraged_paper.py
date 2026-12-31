@@ -3,6 +3,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field, asdict
 from datetime import datetime, timezone
 from decimal import Decimal as D
+from typing import ClassVar
 
 from hencro.services.paper_state_store import PaperStateStore
 
@@ -29,6 +30,7 @@ class Position:
 
 @dataclass
 class Account:
+    fee_rate: ClassVar[D] = FEE
     leverage: int
     balance: D = INITIAL
     position: Position | None = None
@@ -44,7 +46,7 @@ class Account:
         if p is None:
             return ZERO
         direction = D(1) if p.side == "long" else D(-1)
-        return direction * (price - p.entry) * p.quantity - FEE * (price + p.entry) * p.quantity
+        return direction * (price - p.entry) * p.quantity - self.fee_rate * (price + p.entry) * p.quantity
 
     def step(self, signal: str, bid: D, ask: D, now: datetime, stop_fraction: D = STOP, *, entry_allowed: bool = True, cooldown_seconds: int = COOLDOWN) -> str | None:
         if not (ZERO < bid <= ask):
@@ -75,7 +77,7 @@ class Account:
                     "quantity": str(p.quantity), "net_pnl_eur": str(realized),
                     "model_pnl_before_balance_floor_eur": str(pnl),
                     "reason": reason, "closed_at": now.isoformat(),
-                    "opened_at": p.opened_at, "fees_eur": str(FEE * (price + p.entry) * p.quantity),
+                    "opened_at": p.opened_at, "fees_eur": str(self.fee_rate * (price + p.entry) * p.quantity),
                     "balance_after_eur": str(self.balance),
                     "notional_eur": str(p.entry * p.quantity), "margin_eur": str(p.margin),
                     "planned_loss_eur": str(p.planned_loss),
@@ -101,17 +103,17 @@ class Account:
             return None
         stop = entry * (1 - stop_fraction if long else 1 + stop_fraction)
         # Risk includes both entry and estimated stop-exit fees.
-        loss_per_unit = abs(entry - stop) + FEE * (entry + stop)
+        loss_per_unit = abs(entry - stop) + self.fee_rate * (entry + stop)
         leverage = D(self.leverage)
         quantity = min(budget / loss_per_unit,
-                       self.balance / (entry / leverage + FEE * (entry + stop)))
+                       self.balance / (entry / leverage + self.fee_rate * (entry + stop)))
         if quantity <= ZERO:
             return None
         # Target models net reward of twice planned stop risk after fees.
         reward_per_unit = D(2) * loss_per_unit
-        target = ((entry * (1 + FEE) + reward_per_unit) / (1 - FEE)
+        target = ((entry * (1 + self.fee_rate) + reward_per_unit) / (1 - self.fee_rate)
                   if long else
-                  (entry * (1 - FEE) - reward_per_unit) / (1 + FEE))
+                  (entry * (1 - self.fee_rate) - reward_per_unit) / (1 + self.fee_rate))
         if target <= ZERO:
             return None
         self.position = Position("long" if long else "short", entry, quantity,

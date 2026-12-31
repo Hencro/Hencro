@@ -24,6 +24,7 @@ def test_public_health_and_protected_private_routes():
         ("POST", "/api/v1/orders/approve/approval_1"),
         ("POST", "/api/v1/market-data/kraken/sync"),
         ("POST", "/api/v1/backtests/balanced"),
+        ("POST", "/api/v1/backtests/research"),
     ]:
         result = client.request(method, path)
         assert result.status_code == 401, (method, path)

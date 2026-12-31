@@ -300,6 +300,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       const Text('Kein Server konfiguriert. Manuelle Demo-Käufe findest du unter Märkte.', style: TextStyle(color: muted)),
     const Text('Die drei Hebelkonten sind voneinander unabhängige Testkonten. Ihre Guthaben sind nicht ein gemeinsames Anlagekapital.', style: TextStyle(color: muted, fontSize: 11)),
     if (marketApi.isConfigured) const StrategyComparisonCard(),
+    if (marketApi.isConfigured) const ResearchComparisonCard(),
     TextButton.icon(onPressed: () => setState(() => tab = 2), icon: const Icon(Icons.receipt_long), label: const Text('Handelshistorie ansehen')),
     TextButton.icon(onPressed: () => setState(() => tab = 3), icon: const Icon(Icons.settings), label: const Text('Bot-Einstellungen')),
     TextButton.icon(onPressed: () => setState(() => tab = 1), icon: const Icon(Icons.arrow_forward), label: const Text('Manuelles Demo-Konto unter Märkte')),

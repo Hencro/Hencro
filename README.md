@@ -68,3 +68,23 @@ processing and simulated protective exits. No real orders are supported.
 Public status monitors must use /health without a key. Private monitoring
 requires separately secured credentials; never expose the owner key in
 a public client configuration or automation prompt.
+
+
+## Research-only strategy comparisons
+
+The authenticated research endpoint and dashboard compare cash/no trade,
+the original trend strategy, filtered trend, filtered trend with trailing stop,
+20-bar breakout, and range-dependent mean reversion. Each scenario starts from
+EUR 100 and max 2x leverage; the existing paper accounts are never accessed.
+Choose 10, 26 or 40 basis points of illustrative fees per side. Trailing stops
+activate after one planned risk unit of net unrealized profit and tighten only;
+actual simulated fills can still gap. Two assumed intrabar paths are not real
+tick data. The research rules are hypotheses, not a trained or optimized model.
+
+Minute candle imports now persist in a separate SQLite file adjacent to
+HENCRO_PAPER_DB, unless HENCRO_CANDLE_DB overrides it. The prior default
+candle database is not migrated. Imports happen on demand; gaps are not
+fabricated. Research requests can use up to 2880 stored minute candles,
+but newly configured archives have only the data actually imported.
+Long-term collection and independent walk-forward evaluation are future work.
+Do not select live strategies solely from the highest historical return.

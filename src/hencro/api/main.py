@@ -23,6 +23,7 @@ from hencro.domain.models import (
 )
 from hencro.services.backtesting import SmaCrossStrategy, run_backtest
 from hencro.services.balanced_replay import compare_cost_filter, replay_balanced
+from hencro.services.research_replay import FEE_BPS, research_replay
 from hencro.services.candle_store import CandleStore
 from hencro.services.paper_broker import simulate_order
 from hencro.services.paper_bot import evaluate_latest_candle
@@ -89,7 +90,8 @@ settings = ModeSettings()
 risk_limits = RiskLimits()
 portfolio = PaperPortfolio(starting_cash_eur=Decimal("100"))
 approvals: dict[str, OrderProposal] = {}
-candle_store = CandleStore()
+candle_store = CandleStore(os.getenv('HENCRO_CANDLE_DB') or (os.environ['HENCRO_PAPER_DB'] + '.candles' if os.getenv('HENCRO_PAPER_DB') else 'hencro_market_data.sqlite3'))
+_research_lock = threading.Lock()
 bot_state = BotRuntimeState()
 _bot_processed_candles: dict[str, str] = {}
 _live_stream_task: asyncio.Task | None = None
@@ -480,6 +482,23 @@ def compare_paper_strategies(limit: int = 720, spread_bps: int = 5) -> dict:
         return compare_cost_filter(candles, spread_bps)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/v1/backtests/research")
+def run_research_comparison(limit: int = 720, fee_bps: int = 26, spread_bps: int = 5) -> dict:
+    if not 31 <= limit <= 2880 or fee_bps not in FEE_BPS or not 0 <= spread_bps <= 25:
+        raise HTTPException(422, "Unsupported research parameters.")
+    if not _research_lock.acquire(blocking=False):
+        raise HTTPException(429, "Another research comparison is running.")
+    try:
+        now = datetime.now(timezone.utc)
+        candles = [c for c in candle_store.get("crypto:btc-eur", "1m", limit=limit)
+                   if c.closed_at <= now]
+        return research_replay(candles, fee_bps, spread_bps)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    finally:
+        _research_lock.release()
 
 
 @app.post("/api/v1/backtests/sma")
