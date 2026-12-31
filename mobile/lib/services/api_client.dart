@@ -68,6 +68,13 @@ class HencroApiClient {
     return jsonDecode(result.body) as Map<String, dynamic>;
   }
 
+  Future<Map<String, dynamic>> paperPortfolio() async {
+    final result = await _client.get(_uri('/api/v1/portfolio'))
+        .timeout(const Duration(seconds: 12));
+    if (result.statusCode != 200) throw Exception('Server-Portfolio nicht verfügbar.');
+    return jsonDecode(result.body) as Map<String, dynamic>;
+  }
+
   Future<Map<String, dynamic>> botStatus() async {
     final result = await _client.get(_uri('/api/v1/bot/status'))
         .timeout(const Duration(seconds: 12));
