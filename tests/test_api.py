@@ -2,8 +2,9 @@ from hencro.api.main import app
 from hencro.domain.models import TradingMode
 from hencro.services.portfolio import PaperPortfolio
 from fastapi.testclient import TestClient
+from conftest import TEST_ACCESS_KEY
 
-client = TestClient(app)
+client = TestClient(app, headers={"Authorization": "Bearer " + TEST_ACCESS_KEY})
 
 
 def setup_function():
