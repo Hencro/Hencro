@@ -44,7 +44,7 @@ def test_assisted_order_requires_approval_and_updates_portfolio_after_approval()
     })
     assert response.status_code == 200
     assert response.json()["status"] == "awaiting_approval"
-    assert client.get("/api/v1/portfolio").json()["cash_eur"] == 10000.0
+    assert client.get("/api/v1/portfolio").json()["cash_eur"] == 100.0
 
     approval = client.post(
         f"/api/v1/orders/approve/{response.json()['approval_id']}"
@@ -52,7 +52,7 @@ def test_assisted_order_requires_approval_and_updates_portfolio_after_approval()
     assert approval.status_code == 200
     assert approval.json()["status"] == "simulated"
     portfolio = client.get("/api/v1/portfolio").json()
-    assert portfolio["cash_eur"] == 9939.84
+    assert portfolio["cash_eur"] == 39.84
     assert portfolio["holdings"][0]["quantity"] == 0.001
 
 
@@ -74,8 +74,8 @@ def test_automatic_mode_simulates_order_and_updates_portfolio():
     assert response.json()["status"] == "simulated"
     assert response.json()["environment"] == "paper"
     portfolio = client.get("/api/v1/portfolio").json()
-    assert portfolio["starting_cash_eur"] == 10000.0
-    assert portfolio["cash_eur"] == 9939.84
+    assert portfolio["starting_cash_eur"] == 100.0
+    assert portfolio["cash_eur"] == 39.84
     assert portfolio["fees_paid_eur"] == 0.16
 
 
