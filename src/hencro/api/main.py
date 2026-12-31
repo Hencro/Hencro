@@ -8,6 +8,7 @@ import threading
 from fastapi import Body, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
+from hencro.api.access import OwnerAccessMiddleware, configured_access_key
 from hencro.domain.instruments import AssetClass, INSTRUMENT_CATALOG, Instrument
 from hencro.domain.market_data import MarketDataStatus
 from hencro.domain.backtest_request import BacktestRequest
@@ -73,12 +74,13 @@ _cors_origins = [
     ).split(",")
     if origin.strip()
 ]
+app.add_middleware(OwnerAccessMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
     allow_credentials=False,
     allow_methods=["GET", "POST", "PUT", "OPTIONS"],
-    allow_headers=["Content-Type", "Accept"],
+    allow_headers=["Content-Type", "Accept", "Authorization"],
 )
 
 # Demo-only in-memory state. This is intentionally not production persistence.
@@ -94,7 +96,11 @@ _live_stream_stop = asyncio.Event()
 _live_strategy = BalancedTickStrategy()
 _live_order_lock = threading.Lock()
 _paper_store = PaperStateStore(os.getenv("HENCRO_PAPER_DB", "hencro_paper.sqlite3"))
-_auto_resume_enabled = os.getenv("HENCRO_PAPER_AUTO_RESUME", "false").strip().lower() == "true"
+_auto_resume_enabled = (
+    os.getenv("HENCRO_PAPER_AUTO_RESUME", "false").strip().lower() == "true"
+    and configured_access_key() is not None
+    and bool(os.getenv("HENCRO_PAPER_DB"))
+)
 _leveraged_engine = LeveragedPaperEngine(_paper_store)
 _live_status: dict = {
     "connected": False,
@@ -116,6 +122,11 @@ _live_status: dict = {
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok", "service": "hencro-trading-api"}
+
+
+@app.get("/api/v1/auth/session")
+def owner_session() -> dict:
+    return {"authenticated": True, "paper_only": True}
 
 
 @app.get("/api/v1/settings")
